@@ -47,19 +47,18 @@ The sample environment file must contain placeholders only. If real Supabase key
 1. In Supabase, open **Authentication → Users → Add user → Create new user**.
 2. Enter the administrator's email and a temporary password.
 3. Copy the new user's UUID from the Users list.
-4. Open **SQL Editor → New query** and insert the corresponding profile row. Use exactly one of the following patterns:
+4. Open **SQL Editor → New query** and assign the profile to the Auth user using its UUID. For all three school administrators, open `supabase/create_school_admin_profiles.sql`, replace each placeholder with the matching Auth user UUID, then run the script. It assigns each account only to its listed school.
+
+   To create only one school administrator instead, run this query with the user's Auth UUID and the intended school slug:
 
    ```sql
-   -- PACB-wide administrator
-   insert into public.profiles (id, role, school_id)
-   values ('AUTH-USER-UUID', 'superadmin', null);
-
-   -- Administrator limited to one school
    insert into public.profiles (id, role, school_id)
    values ('AUTH-USER-UUID', 'school_admin', 'bokakhat-jatiya-bidyalay');
    ```
 
-5. Share the temporary password securely and have the user change it after signing in.
+   The provisioning script updates an existing profile with the same UUID to the listed school-admin role and school. Use only the intended school-admin Auth UUIDs.
+
+5. Share the temporary password securely and have the user change it after signing in. Never grant a school account the `superadmin` role.
 6. Sign in at `/login`, then open `/portal` to use the role dashboard. `/admin` is for scoped news publishing; school admins can publish school news, and superadmins can publish organization-wide updates.
 7. Only superadmins can view `/confidential`. Do not grant the `superadmin` role to school accounts.
 
@@ -71,7 +70,7 @@ For other school profiles, use the school slugs `mohuramukh-jatiya-bidyalay` and
 2. When an admission fee is configured for the selected school and class, the application accepts GPay, Paytm, PhonePe, or Cash for manual review. Cash and UPI claims remain pending until an administrator confirms them. If no fee is configured, the application can still be submitted without payment.
 3. The student opens `/login`, chooses **Student**, enters the student ID or registered phone, and uses their date of birth for the first sign-in. They must immediately set a new password. Later sign-ins use that password.
 4. A school admin adds a teacher from the staff section. The teacher account remains inactive until a superadmin approves it. After approval, the teacher signs in using the configured phone number or email and password.
-5. School admins manage subjects, weekly timetables, attendance, fee invoices, payment review, expenses, and school notices from `/portal`. Superadmins use the same portal for organization-wide dashboards, school/admin management, and teacher approvals.
+5. School admins manage subjects, weekly timetables, attendance, fee invoices, payment review, expenses, and school notices from `/portal`. Superadmins use the same portal for organization-wide dashboards, school/admin management, and teacher approvals. The superadmin dashboard's top-bar selector switches between **All Schools** and an individual school; school-scoped records and finance totals follow that selection. Independent wing and e-commerce activity remains separately scoped.
 6. Customers create accounts at `/customer-signup`. Customer signup requires Supabase email signup to be enabled and email confirmation configured.
 
 ## 5. Publish news

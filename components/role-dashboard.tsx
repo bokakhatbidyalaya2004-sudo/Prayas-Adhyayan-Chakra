@@ -18,6 +18,7 @@ import {
   Landmark,
   LogOut,
   Network,
+  Newspaper,
   ShieldCheck,
   Trash2,
   Users,
@@ -209,7 +210,7 @@ function FormSelect({
 
 export function RoleDashboard({ profile, email }: { profile: Profile; email: string }) {
   const supabase = createSupabaseBrowserClient();
-  const [data, setData] = useState<DashboardData>(emptyData);
+  const [allData, setAllData] = useState<DashboardData>(emptyData);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [admins, setAdmins] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
@@ -219,8 +220,50 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const [selectedSection, setSelectedSection] = useState("");
   const [selectedSlot, setSelectedSlot] = useState("");
   const [selectedWing, setSelectedWing] = useState(profile.wing_id ?? "");
+  const [selectedSchoolId, setSelectedSchoolId] = useState("");
   const [superadminSection, setSuperadminSection] = useState("overview");
+  const [summaryPeriod, setSummaryPeriod] = useState<"day" | "week" | "month" | "year">("month");
+  const [studentSearch, setStudentSearch] = useState("");
+  const [studentSort, setStudentSort] = useState<"name" | "school" | "class">("name");
+  const [studentPage, setStudentPage] = useState(0);
   const [wingStudentOptions, setWingStudentOptions] = useState<Row[]>([]);
+
+  const data = useMemo(() => {
+    if (profile.role !== "superadmin" || !selectedSchoolId) return allData;
+
+    const schoolRows = <T extends Row>(rows: T[]) => rows.filter((row) => value(row, "school_id") === selectedSchoolId);
+    const sections = schoolRows(allData.sections);
+    const sectionIds = new Set(sections.map((section) => value(section, "id")));
+    const students = schoolRows(allData.students);
+    const studentIds = new Set(students.map((student) => value(student, "id")));
+    const admissions = schoolRows(allData.admissions);
+    const admissionIds = new Set(admissions.map((admission) => value(admission, "id")));
+    const staff = schoolRows(allData.staff);
+    const staffIds = new Set(staff.map((person) => value(person, "id")));
+    const feeStructures = schoolRows(allData.feeStructures);
+    const feeStructureIds = new Set(feeStructures.map((fee) => value(fee, "id")));
+
+    return {
+      ...allData,
+      sections,
+      students,
+      staff,
+      compensation: allData.compensation.filter((item) => staffIds.has(value(item, "staff_id"))),
+      admissions,
+      admissionDocuments: allData.admissionDocuments.filter((document) => admissionIds.has(value(document, "admission_id"))),
+      admissionPayments: schoolRows(allData.admissionPayments),
+      payments: schoolRows(allData.payments),
+      invoices: allData.invoices.filter((invoice) => studentIds.has(value(invoice, "student_id"))),
+      timetable: schoolRows(allData.timetable).filter((slot) => sectionIds.has(value(slot, "class_section_id"))),
+      subjects: schoolRows(allData.subjects).filter((subject) => sectionIds.has(value(subject, "class_section_id"))),
+      expenses: schoolRows(allData.expenses),
+      notifications: schoolRows(allData.notifications),
+      documents: allData.documents.filter((document) => studentIds.has(value(document, "student_id"))),
+      feeStructures,
+      feeBreakdowns: allData.feeBreakdowns.filter((line) => feeStructureIds.has(value(line, "fee_structure_id"))),
+      attendance: schoolRows(allData.attendance),
+    };
+  }, [allData, profile.role, selectedSchoolId]);
 
   const refresh = useCallback(async () => {
     if (!supabase) {
@@ -229,6 +272,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       setMessageIsError(true);
       return;
     }
+    setLoading(true);
+    setSummary(null);
 
     const requests: Array<[keyof DashboardData, PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>]> = [
       ["schools", supabase.from("schools").select("id, name").eq("active", true).order("name")],
@@ -264,7 +309,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       nextData[result.key] = result.rows;
       if (result.error) errors.push(result.error);
     }
-    setData(nextData);
+    setAllData(nextData);
     if (errors.length) {
       setMessage(`Some records could not be loaded: ${errors[0]}`);
       setMessageIsError(true);
@@ -273,7 +318,13 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     if (["superadmin", "school_admin"].includes(profile.role)) {
       const { data: summaryData, error: summaryError } = await supabase.rpc(
         "get_management_summary",
-        { p_school_id: profile.role === "school_admin" ? profile.school_id : null },
+        {
+          p_school_id: profile.role === "school_admin"
+            ? profile.school_id
+            : profile.role === "superadmin"
+              ? selectedSchoolId || null
+              : null,
+        },
       );
       if (summaryError) {
         setMessage(summaryError.message);
@@ -300,7 +351,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       }
     }
     setLoading(false);
-  }, [profile.role, profile.school_id, supabase]);
+  }, [profile.role, profile.school_id, selectedSchoolId, supabase]);
 
   useEffect(() => {
     void refresh();
@@ -665,6 +716,36 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     const section = classById.get(id);
     return section ? `${value(section, "class_name")} · ${value(section, "section_name")}` : "Class";
   };
+  const matchingStudents = data.students
+    .filter((student) => {
+      const schoolName = schoolsById.get(value(student, "school_id")) ?? "";
+      const search = studentSearch.trim().toLowerCase();
+      return !search || [
+        value(student, "full_name"),
+        value(student, "student_code"),
+        value(student, "phone"),
+        value(student, "guardian_name"),
+        value(student, "roll_number"),
+        schoolName,
+        sectionName(value(student, "class_section_id")),
+      ].some((field) => field.toLowerCase().includes(search));
+    })
+    .sort((left, right) => {
+      const leftKey = studentSort === "school"
+        ? schoolsById.get(value(left, "school_id")) ?? ""
+        : studentSort === "class"
+          ? sectionName(value(left, "class_section_id"))
+          : value(left, "full_name");
+      const rightKey = studentSort === "school"
+        ? schoolsById.get(value(right, "school_id")) ?? ""
+        : studentSort === "class"
+          ? sectionName(value(right, "class_section_id"))
+          : value(right, "full_name");
+      return leftKey.localeCompare(rightKey);
+    });
+  const studentPageSize = 10;
+  const studentPageCount = Math.max(1, Math.ceil(matchingStudents.length / studentPageSize));
+  const pageStudents = matchingStudents.slice(studentPage * studentPageSize, (studentPage + 1) * studentPageSize);
   const visibleInvoices = isSchoolManager
     ? data.invoices
     : data.invoices.filter((invoice) => value(invoice, "student_id") === profile.student_id);
@@ -683,6 +764,16 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const currentPeriod = (
     name: "collections" | "expenses" | "net_cash" | "net_bank",
   ) => summary?.[name] ?? {};
+  const schoolFinanceRows = (summary?.school_breakdown ?? []).map((school) => ({
+    id: value(school, "school_id"),
+    name: value(school, "school_name"),
+    collections: amount(objectValue(school.collections)[summaryPeriod]),
+    expenses: amount(objectValue(school.expenses)[summaryPeriod]),
+  }));
+  const maxSchoolFinanceAmount = Math.max(
+    1,
+    ...schoolFinanceRows.flatMap((school) => [school.collections, school.expenses]),
+  );
   const programWings = data.wings.filter((wing) => value(wing, "kind") === "program");
   const selectedWingEnrollments = data.wingEnrollments.filter(
     (enrollment) => value(enrollment, "wing_id") === selectedWing,
@@ -708,7 +799,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
 
   return (
     <main className="min-h-screen bg-[#f1f3eb]">
-      <header className="border-b border-ink/10 bg-white">
+      {!isSuperadmin && <header className="border-b border-ink/10 bg-white">
         <div className={`mx-auto flex items-center justify-between gap-4 px-5 py-4 lg:px-8 ${isSuperadmin ? "max-w-none" : "max-w-7xl"}`}>
           <div className="flex items-center gap-3">
             <div className="rounded-xl bg-[#e9eee5] p-2 text-leaf"><ShieldCheck size={23} aria-hidden="true" /></div>
@@ -727,7 +818,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             </button>
           </div>
         </div>
-      </header>
+      </header>}
 
       <div className={isSuperadmin ? "w-full" : "mx-auto max-w-7xl px-5 py-8 sm:py-10 lg:px-8"}>
         {!isSuperadmin && (
@@ -741,52 +832,98 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             </p>
           </>
         )}
-        <div className={isSuperadmin ? "min-h-[calc(100vh-73px)] lg:grid lg:grid-cols-[264px_minmax(0,1fr)]" : ""}>
+        <div className={isSuperadmin ? "min-h-screen lg:grid lg:grid-cols-[280px_minmax(0,1fr)]" : ""}>
           {isSuperadmin && (
-            <aside className="border-b border-white/10 bg-[#102d26] text-white lg:sticky lg:top-0 lg:h-[calc(100vh-73px)] lg:border-b-0 lg:border-r lg:border-[#dbe5dd]">
-              <div className="flex h-full flex-col px-4 py-5 sm:px-5">
+            <aside className="border-b border-white/10 bg-[#102d26] text-white lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-b-0 lg:border-r lg:border-[#dbe5dd]">
+              <div className="flex h-full flex-col px-4 py-5 sm:px-5 lg:px-6 lg:py-7">
                 <div className="mb-7 hidden items-center gap-3 lg:flex">
-                  <span className="rounded-xl bg-[#d9eee0] p-2.5 text-[#17382f]"><ShieldCheck size={20} /></span>
-                  <div><p className="text-sm font-bold tracking-wide">PACB CONTROL</p><p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[.2em] text-white/45">Superadmin workspace</p></div>
+                  <span className="rounded-2xl bg-[#d9eee0] p-3 text-[#17382f] shadow-lg shadow-black/10"><ShieldCheck size={21} /></span>
+                  <div><p className="text-sm font-bold tracking-[.08em]">PACB CONTROL</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[.2em] text-white/45">Superadmin workspace</p></div>
                 </div>
                 <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[.2em] text-white/40 lg:block">Workspace</p>
                 <nav aria-label="Superadmin sections" className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
                   {[
                     { id: "overview", label: "Overview & finance", icon: LayoutDashboard },
+                    { id: "students", label: "Students", icon: GraduationCap },
                     { id: "admissions", label: "Admissions & payments", icon: ClipboardList },
                     { id: "schools", label: "School operations", icon: Building2 },
                     { id: "accounts", label: "Admins & fee setup", icon: Users },
                     { id: "programs", label: "Wings & commerce", icon: Network },
                   ].map(({ id, label, icon: Icon }) => (
                     <button key={id} type="button" onClick={() => setSuperadminSection(id)} aria-current={superadminSection === id ? "page" : undefined}
-                      className={`flex shrink-0 items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-semibold transition ${superadminSection === id ? "bg-[#d9eee0] text-[#17382f] shadow-sm" : "text-white/65 hover:bg-white/10 hover:text-white"}`}>
+                      className={`group flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition ${superadminSection === id ? "border-white/20 bg-[#d9eee0] text-[#17382f] shadow-lg shadow-black/10" : "border-transparent text-white/65 hover:border-white/10 hover:bg-white/[.07] hover:text-white"}`}>
                       <Icon size={18} aria-hidden="true" /><span>{label}</span>
                     </button>
                   ))}
                 </nav>
-                <div className="mt-auto hidden border-t border-white/10 pt-4 lg:block">
+                <div className="mt-auto hidden border-t border-white/10 pt-5 lg:block">
+                  <div className="mb-3 rounded-2xl border border-white/10 bg-white/[.04] px-3.5 py-3">
+                    <p className="text-[10px] font-bold uppercase tracking-[.16em] text-white/40">Signed in as</p>
+                    <p className="mt-1 truncate text-xs font-medium text-white/80">{email}</p>
+                  </div>
                   <Link href="/" className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-medium text-white/60 transition hover:bg-white/10 hover:text-white">
                     <ArrowLeft size={16} /> Return to public site
                   </Link>
-                  <p className="px-3 pt-2 text-[11px] text-white/35">Signed in as {email}</p>
                 </div>
               </div>
             </aside>
           )}
           <section className={isSuperadmin ? "min-w-0 bg-[#f4f6f3] px-4 py-6 sm:px-7 lg:px-9 lg:py-8 xl:px-12" : ""}>
             {isSuperadmin && (
+              <>
+              <div className="mb-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e1e8e2] bg-white px-4 py-3.5 shadow-sm sm:px-5">
+                <div className="flex items-center gap-3">
+                  <div className="rounded-xl bg-[#edf5ef] p-2.5 text-[#287252]"><ShieldCheck size={19} aria-hidden="true" /></div>
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[.12em] text-[#426650]">PACB management console</p>
+                    <p className="mt-0.5 text-xs text-[#829087]">Organization-wide administrator access</p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-2">
+                    <span className="sr-only">Filter by school</span>
+                    <select
+                      aria-label="Filter dashboard by school"
+                      value={selectedSchoolId}
+                      onChange={(event) => {
+                        setSelectedSchoolId(event.target.value);
+                        setStudentPage(0);
+                      }}
+                      className="max-w-[190px] rounded-xl border border-[#dbe5dd] bg-white px-3 py-2 text-sm font-semibold text-[#29483a] outline-none transition focus:border-[#56836b] focus:ring-2 focus:ring-[#56836b]/15"
+                    >
+                      <option value="">All Schools</option>
+                      {data.schools.map((school) => (
+                        <option key={value(school, "id")} value={value(school, "id")}>{value(school, "name")}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <Link href="/" aria-label="Return to public site" className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:bg-[#f1f6f2]">
+                    <ArrowLeft size={16} aria-hidden="true" /><span className="hidden sm:inline">Public site</span>
+                  </Link>
+                  <Link href="/admin" className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#426650] transition hover:bg-[#f1f6f2]">
+                    <Newspaper size={16} aria-hidden="true" /><span className="hidden sm:inline">News</span>
+                  </Link>
+                  <button onClick={signOut} className="inline-flex items-center gap-2 rounded-xl border border-[#e5e9e5] px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:border-[#cbd8ce] hover:bg-[#f8faf8]">
+                    <LogOut size={16} aria-hidden="true" /><span className="hidden sm:inline">Sign out</span>
+                  </button>
+                </div>
+              </div>
               <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#dfe5df] pb-5">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-[.18em] text-[#56836b]">Organization management</p>
                   <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#17382f] sm:text-4xl">
-                    {{ overview: "Overview & finance", admissions: "Admissions & payments", schools: "School operations", accounts: "Admins & fee setup", programs: "Wings & commerce" }[superadminSection]}
+                    {{ overview: "Overview & finance", students: "Students", admissions: "Admissions & payments", schools: "School operations", accounts: "Admins & fee setup", programs: "Wings & commerce" }[superadminSection]}
                   </h1>
-                  <p className="mt-2 text-sm text-[#6c7e73]">PACB organization · all schools and active wings</p>
+                  <p className="mt-2 text-sm text-[#6c7e73]">
+                    {selectedSchoolId ? schoolsById.get(selectedSchoolId) ?? "Selected school" : "All schools"}
+                    {" · "}wing and commerce activity remains separately scoped
+                  </p>
                 </div>
                 <div className="flex items-center gap-2 rounded-full border border-[#dbe5dd] bg-white px-3.5 py-2 text-xs font-semibold text-[#426650] shadow-sm">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" /> Secure administrator session
                 </div>
               </div>
+              </>
             )}
         <ActionMessage error={messageIsError}>{message}</ActionMessage>
         {loading ? (
@@ -930,6 +1067,60 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                   <Stat label="Cash collected today" value={money((currentPeriod("collections").cash_by_period as Record<string, unknown> | undefined)?.day)} icon={Banknote} />
                   <Stat label="Bank / digital today" value={money((currentPeriod("collections").bank_by_period as Record<string, unknown> | undefined)?.day)} icon={Landmark} />
                 </div>
+                {isSuperadmin && (
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <Stat label="Fees collected this year" value={money(currentPeriod("collections").year)} icon={Banknote} />
+                    <Stat label="Expenses this year" value={money(currentPeriod("expenses").year)} icon={CircleDollarSign} />
+                    <Stat label="Net cash this year" value={money(currentPeriod("net_cash").year)} icon={WalletCards} />
+                    <Stat label="Net bank this year" value={money(currentPeriod("net_bank").year)} icon={Landmark} />
+                  </div>
+                )}
+                {isSuperadmin && (
+                  <Panel title="School collections vs expenses" description="Verified student payments compared with recorded expenses for the selected period.">
+                    <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="Finance chart period">
+                      {([
+                        ["day", "Today"],
+                        ["week", "This week"],
+                        ["month", "This month"],
+                        ["year", "This year"],
+                      ] as const).map(([period, label]) => (
+                        <button
+                          key={period}
+                          type="button"
+                          aria-pressed={summaryPeriod === period}
+                          onClick={() => setSummaryPeriod(period)}
+                          className={`rounded-full px-3.5 py-2 text-xs font-bold transition ${summaryPeriod === period ? "bg-[#17382f] text-white" : "bg-[#f1f5f1] text-[#52645a] hover:bg-[#e6eee8]"}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {schoolFinanceRows.length ? (
+                      <div className="space-y-5">
+                        {schoolFinanceRows.map((school) => (
+                          <div key={school.id}>
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                              <span className="font-bold text-ink">{school.name}</span>
+                              <span className="text-xs text-ink/60">Collected {money(school.collections)} · Expenses {money(school.expenses)}</span>
+                            </div>
+                            <div className="space-y-2" aria-label={`${school.name} finance comparison`}>
+                              <div className="h-2.5 overflow-hidden rounded-full bg-[#edf1ed]" title={`Collections: ${money(school.collections)}`}>
+                                <div className="h-full rounded-full bg-[#287252] transition-[width]" style={{ width: `${(school.collections / maxSchoolFinanceAmount) * 100}%` }} />
+                              </div>
+                              <div className="h-2.5 overflow-hidden rounded-full bg-[#edf1ed]" title={`Expenses: ${money(school.expenses)}`}>
+                                <div className="h-full rounded-full bg-[#cf5a52] transition-[width]" style={{ width: `${(school.expenses / maxSchoolFinanceAmount) * 100}%` }} />
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                        <div className="flex flex-wrap gap-4 border-t border-ink/10 pt-4 text-xs font-semibold text-ink/65">
+                          <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-[#287252]" /> Collections</span>
+                          <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-[#cf5a52]" /> Expenses</span>
+                        </div>
+                      </div>
+                    ) : <Empty>School comparison will appear when finance records are available.</Empty>}
+                  </Panel>
+                )}
                 {isSuperadmin && (
                   <Panel title="School-wise overview" description="Year-to-date counts and finance summaries across the PACB school network.">
                     {summary?.school_breakdown?.length ? (
@@ -1367,6 +1558,105 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                   </>
                 )}
               </>
+            )}
+
+            {isSuperadmin && superadminSection === "students" && (
+              <Panel title="Student records" description="Search and review student records within the selected school scope.">
+                <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                  <label className="min-w-[220px] flex-1 text-sm font-semibold text-ink">
+                    Search students
+                    <input
+                      type="search"
+                      value={studentSearch}
+                      onChange={(event) => {
+                        setStudentSearch(event.target.value);
+                        setStudentPage(0);
+                      }}
+                      placeholder="Name, student ID, class, school, or phone"
+                      className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-leaf"
+                    />
+                  </label>
+                  <label className="text-sm font-semibold text-ink">
+                    Sort by
+                    <select
+                      value={studentSort}
+                      onChange={(event) => {
+                        const nextSort = event.target.value;
+                        if (nextSort === "name" || nextSort === "school" || nextSort === "class") {
+                          setStudentSort(nextSort);
+                        }
+                        setStudentPage(0);
+                      }}
+                      className="mt-2 block rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-leaf"
+                    >
+                      <option value="name">Student name</option>
+                      <option value="school">School</option>
+                      <option value="class">Class</option>
+                    </select>
+                  </label>
+                </div>
+                {pageStudents.length ? (
+                  <>
+                    <div className="overflow-x-auto rounded-xl border border-ink/10">
+                      <table className="w-full min-w-[860px] text-left text-sm">
+                        <thead className="bg-[#f5f7f3] text-xs uppercase tracking-wide text-ink/55">
+                          <tr>
+                            <th className="px-4 py-3">Student</th>
+                            <th className="px-4 py-3">School</th>
+                            <th className="px-4 py-3">Class / section</th>
+                            <th className="px-4 py-3">Roll</th>
+                            <th className="px-4 py-3">Guardian / contact</th>
+                            <th className="px-4 py-3">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-ink/5">
+                          {pageStudents.map((student) => (
+                            <tr key={value(student, "id")} className="bg-white">
+                              <td className="px-4 py-3">
+                                <p className="font-semibold text-ink">{value(student, "full_name")}</p>
+                                <p className="mt-0.5 text-xs text-ink/50">{value(student, "student_code")}</p>
+                              </td>
+                              <td className="px-4 py-3 text-ink/75">{schoolsById.get(value(student, "school_id")) ?? "—"}</td>
+                              <td className="px-4 py-3 text-ink/75">{sectionName(value(student, "class_section_id"))}</td>
+                              <td className="px-4 py-3 text-ink/75">{value(student, "roll_number") || "—"}</td>
+                              <td className="px-4 py-3">
+                                <p className="font-medium text-ink/75">{value(student, "guardian_name") || "—"}</p>
+                                <p className="mt-0.5 text-xs text-ink/50">{value(student, "phone")}</p>
+                              </td>
+                              <td className="px-4 py-3">
+                                <span className="rounded-full bg-[#eef3eb] px-2.5 py-1 text-xs font-semibold capitalize text-[#426650]">{value(student, "status")}</span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-xs text-ink/55">
+                        {matchingStudents.length} matching loaded record{matchingStudents.length === 1 ? "" : "s"} · Page {studentPage + 1} of {studentPageCount}
+                      </p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={studentPage === 0}
+                          onClick={() => setStudentPage((page) => Math.max(0, page - 1))}
+                          className="rounded-lg border border-ink/15 px-3 py-2 text-xs font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Previous
+                        </button>
+                        <button
+                          type="button"
+                          disabled={studentPage + 1 >= studentPageCount}
+                          onClick={() => setStudentPage((page) => Math.min(studentPageCount - 1, page + 1))}
+                          className="rounded-lg border border-ink/15 px-3 py-2 text-xs font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : <Empty>No student records match this search and school selection.</Empty>}
+              </Panel>
             )}
 
             {isSuperadmin && superadminSection === "accounts" && (
