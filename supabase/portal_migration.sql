@@ -721,8 +721,13 @@ begin
     'wing_breakdown', (select coalesce(jsonb_agg(jsonb_build_object(
       'wing_id', w.id,
       'wing_name', w.name,
-      'students', (select count(*) from public.wing_enrollments we where we.wing_id = w.id and we.status = 'active')
-    )), '[]'::jsonb) from public.wings w where w.kind = 'program')
+      'students', (select count(*) from public.wing_enrollments we where we.wing_id = w.id and we.status = 'active'),
+      'orders', (select count(*) from public.ecommerce_orders o where o.wing_id = w.id),
+      'sales', coalesce((select sum(o.total_amount) from public.ecommerce_orders o where o.wing_id = w.id and o.payment_status = 'paid'), 0),
+      'expenses', coalesce((select sum(e.amount) from public.expenses e where e.wing_id = w.id), 0),
+      'net_profit', coalesce((select sum(o.total_amount) from public.ecommerce_orders o where o.wing_id = w.id and o.payment_status = 'paid'), 0)
+        - coalesce((select sum(e.amount) from public.expenses e where e.wing_id = w.id), 0)
+    )), '[]'::jsonb) from public.wings w where w.active)
   ) into output;
   return output;
 end

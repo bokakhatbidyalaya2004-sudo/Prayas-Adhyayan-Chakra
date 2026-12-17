@@ -5,18 +5,23 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   Banknote,
+  Building2,
   BookOpen,
   CalendarDays,
   Check,
   CircleDollarSign,
+  ClipboardList,
   ClipboardCheck,
   Download,
   GraduationCap,
+  LayoutDashboard,
   Landmark,
   LogOut,
+  Network,
   ShieldCheck,
   Trash2,
   Users,
+  WalletCards,
   X,
 } from "lucide-react";
 import { matchesAdmissionClass } from "@/lib/admissions";
@@ -39,6 +44,7 @@ type Summary = {
   net_cash?: Record<string, unknown>;
   net_bank?: Record<string, unknown>;
   school_breakdown?: Row[];
+  wing_breakdown?: Row[];
   class_pending?: Row[];
 };
 type DashboardData = {
@@ -213,6 +219,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const [selectedSection, setSelectedSection] = useState("");
   const [selectedSlot, setSelectedSlot] = useState("");
   const [selectedWing, setSelectedWing] = useState(profile.wing_id ?? "");
+  const [superadminSection, setSuperadminSection] = useState("overview");
   const [wingStudentOptions, setWingStudentOptions] = useState<Row[]>([]);
 
   const refresh = useCallback(async () => {
@@ -702,7 +709,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   return (
     <main className="min-h-screen bg-[#f1f3eb]">
       <header className="border-b border-ink/10 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 lg:px-8">
+        <div className={`mx-auto flex items-center justify-between gap-4 px-5 py-4 lg:px-8 ${isSuperadmin ? "max-w-none" : "max-w-7xl"}`}>
           <div className="flex items-center gap-3">
             <div className="rounded-xl bg-[#e9eee5] p-2 text-leaf"><ShieldCheck size={23} aria-hidden="true" /></div>
             <div>
@@ -722,14 +729,65 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
         </div>
       </header>
 
-      <div className="mx-auto max-w-7xl px-5 py-8 sm:py-10 lg:px-8">
-        <Link href="/" className="mb-5 inline-flex items-center gap-2 text-sm font-bold text-leaf hover:underline">
-          <ArrowLeft size={15} aria-hidden="true" /> PACB public website
-        </Link>
-        <h1 className="text-3xl font-bold tracking-tight text-ink sm:text-4xl">{roleTitles[profile.role] ?? "PACB portal"}</h1>
-        <p className="mt-2 text-sm leading-6 text-ink/60">
-          {profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : profile.wing_id ? profile.wing_id : "Prayas Adhyayan Chakra"}
-        </p>
+      <div className={isSuperadmin ? "w-full" : "mx-auto max-w-7xl px-5 py-8 sm:py-10 lg:px-8"}>
+        {!isSuperadmin && (
+          <>
+            <Link href="/" className="mb-5 inline-flex items-center gap-2 text-sm font-bold text-leaf hover:underline">
+              <ArrowLeft size={15} aria-hidden="true" /> PACB public website
+            </Link>
+            <h1 className="text-3xl font-bold tracking-tight text-ink sm:text-4xl">{roleTitles[profile.role] ?? "PACB portal"}</h1>
+            <p className="mt-2 text-sm leading-6 text-ink/60">
+              {profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : profile.wing_id ? profile.wing_id : "Prayas Adhyayan Chakra"}
+            </p>
+          </>
+        )}
+        <div className={isSuperadmin ? "min-h-[calc(100vh-73px)] lg:grid lg:grid-cols-[264px_minmax(0,1fr)]" : ""}>
+          {isSuperadmin && (
+            <aside className="border-b border-white/10 bg-[#102d26] text-white lg:sticky lg:top-0 lg:h-[calc(100vh-73px)] lg:border-b-0 lg:border-r lg:border-[#dbe5dd]">
+              <div className="flex h-full flex-col px-4 py-5 sm:px-5">
+                <div className="mb-7 hidden items-center gap-3 lg:flex">
+                  <span className="rounded-xl bg-[#d9eee0] p-2.5 text-[#17382f]"><ShieldCheck size={20} /></span>
+                  <div><p className="text-sm font-bold tracking-wide">PACB CONTROL</p><p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[.2em] text-white/45">Superadmin workspace</p></div>
+                </div>
+                <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[.2em] text-white/40 lg:block">Workspace</p>
+                <nav aria-label="Superadmin sections" className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
+                  {[
+                    { id: "overview", label: "Overview & finance", icon: LayoutDashboard },
+                    { id: "admissions", label: "Admissions & payments", icon: ClipboardList },
+                    { id: "schools", label: "School operations", icon: Building2 },
+                    { id: "accounts", label: "Admins & fee setup", icon: Users },
+                    { id: "programs", label: "Wings & commerce", icon: Network },
+                  ].map(({ id, label, icon: Icon }) => (
+                    <button key={id} type="button" onClick={() => setSuperadminSection(id)} aria-current={superadminSection === id ? "page" : undefined}
+                      className={`flex shrink-0 items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-semibold transition ${superadminSection === id ? "bg-[#d9eee0] text-[#17382f] shadow-sm" : "text-white/65 hover:bg-white/10 hover:text-white"}`}>
+                      <Icon size={18} aria-hidden="true" /><span>{label}</span>
+                    </button>
+                  ))}
+                </nav>
+                <div className="mt-auto hidden border-t border-white/10 pt-4 lg:block">
+                  <Link href="/" className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-medium text-white/60 transition hover:bg-white/10 hover:text-white">
+                    <ArrowLeft size={16} /> Return to public site
+                  </Link>
+                  <p className="px-3 pt-2 text-[11px] text-white/35">Signed in as {email}</p>
+                </div>
+              </div>
+            </aside>
+          )}
+          <section className={isSuperadmin ? "min-w-0 bg-[#f4f6f3] px-4 py-6 sm:px-7 lg:px-9 lg:py-8 xl:px-12" : ""}>
+            {isSuperadmin && (
+              <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#dfe5df] pb-5">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[.18em] text-[#56836b]">Organization management</p>
+                  <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#17382f] sm:text-4xl">
+                    {{ overview: "Overview & finance", admissions: "Admissions & payments", schools: "School operations", accounts: "Admins & fee setup", programs: "Wings & commerce" }[superadminSection]}
+                  </h1>
+                  <p className="mt-2 text-sm text-[#6c7e73]">PACB organization · all schools and active wings</p>
+                </div>
+                <div className="flex items-center gap-2 rounded-full border border-[#dbe5dd] bg-white px-3.5 py-2 text-xs font-semibold text-[#426650] shadow-sm">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" /> Secure administrator session
+                </div>
+              </div>
+            )}
         <ActionMessage error={messageIsError}>{message}</ActionMessage>
         {loading ? (
           <p className="mt-10 text-sm text-ink/60">Loading your authorized records…</p>
@@ -864,6 +922,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
 
             {isSchoolManager && (
               <>
+                {(!isSuperadmin || superadminSection === "overview") && (
+                  <>
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   <Stat label="Active students" value={String(summary?.student_count ?? data.students.length)} icon={GraduationCap} />
                   <Stat label="Pending fees" value={money(summary?.pending_fees)} icon={CircleDollarSign} />
@@ -897,6 +957,26 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                         );
                       })}</div>
                     ) : <Empty>School analytics will appear when records are entered.</Empty>}
+                  </Panel>
+                )}
+                {isSuperadmin && (
+                  <Panel title="Wing-wise overview" description="Paid order sales and recorded expenses for each active wing or initiative.">
+                    {summary?.wing_breakdown?.length ? (
+                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        {summary.wing_breakdown.map((wing) => (
+                          <div key={value(wing, "wing_id")} className="rounded-2xl bg-[#f7f8f4] p-4">
+                            <h3 className="font-bold text-ink">{value(wing, "wing_name")}</h3>
+                            <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                              <p className="text-ink/60">Active enrollments <strong className="block text-ink">{value(wing, "students")}</strong></p>
+                              <p className="text-ink/60">Orders <strong className="block text-ink">{value(wing, "orders")}</strong></p>
+                              <p className="text-ink/60">Paid sales <strong className="block text-ink">{money(wing.sales)}</strong></p>
+                              <p className="text-ink/60">Recorded expenses <strong className="block text-ink">{money(wing.expenses)}</strong></p>
+                            </div>
+                            <p className="mt-3 border-t border-ink/10 pt-3 text-sm text-ink/60">Net sales after recorded expenses <strong className="text-ink">{money(wing.net_profit)}</strong></p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <Empty>Wing analytics will appear when records are entered.</Empty>}
                   </Panel>
                 )}
                 <div className="grid gap-6 lg:grid-cols-2">
@@ -935,6 +1015,10 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     ))}</div> : <Empty>No outstanding fee balances.</Empty>}
                   </Panel>
                 </div>
+                  </>
+                )}
+                {(!isSuperadmin || superadminSection === "admissions") && (
+                  <>
                 <div className="grid gap-6 xl:grid-cols-2">
                   <Panel title="Admission applications" description="Review the application and private documents, then assign a class/section and roll number.">
                     {pendingAdmissions.length ? <div className="space-y-4">{pendingAdmissions.map((admission) => {
@@ -1049,6 +1133,10 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     })}</div> : <Empty>No pending admission payments.</Empty>}
                   </Panel>
                 </div>
+                  </>
+                )}
+                {(!isSuperadmin || superadminSection === "schools") && (
+                  <>
                 <div className="grid gap-6 xl:grid-cols-2">
                   <Panel title="Teacher accounts" description="School admins create teacher accounts; only superadmins can approve access.">
                     <form onSubmit={(event) => {
@@ -1276,10 +1364,12 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Upload PDF</button>
                   </form>
                 </Panel>
+                  </>
+                )}
               </>
             )}
 
-            {isSuperadmin && (
+            {isSuperadmin && superadminSection === "accounts" && (
               <>
                 <div className="grid gap-6 xl:grid-cols-2">
                   <Panel title="Administrator accounts">
@@ -1325,6 +1415,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               schoolId: form.get("school_id"),
                               wingId: form.get("wing_id"),
                               active: form.get("active") === "on",
+                              ...(String(form.get("password") ?? "").length ? { password: form.get("password") } : {}),
                             });
                           }} className="mt-3 grid gap-3 sm:grid-cols-2">
                             <FormSelect label="Role" name="role" defaultValue={value(admin, "role")} options={[
@@ -1334,8 +1425,9 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                             ]} />
                             <FormSelect label="School" name="school_id" required={false} defaultValue={value(admin, "school_id")} options={data.schools.map((school) => ({ value: value(school, "id"), label: value(school, "name") }))} />
                             <FormSelect label="Wing" name="wing_id" required={false} defaultValue={value(admin, "wing_id")} options={data.wings.map((wing) => ({ value: value(wing, "id"), label: value(wing, "name") }))} />
+                            <FormInput label="Set new password (optional, 10+ characters)" name="password" type="password" required={false} min="10" />
                             <label className="flex items-center gap-2 text-xs font-semibold"><input name="active" type="checkbox" defaultChecked={value(admin, "active") === "true"} /> Account active</label>
-                            <button disabled={busy} className="rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white sm:col-span-2">Save admin changes</button>
+                            <button disabled={busy} className="rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white sm:col-span-2">Save admin changes / reset password</button>
                           </form>
                         </details>
                       </div>
@@ -1446,7 +1538,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               </>
             )}
 
-            {["wing_admin", "commerce_admin", "superadmin"].includes(profile.role) && (
+            {["wing_admin", "commerce_admin", "superadmin"].includes(profile.role) && (!isSuperadmin || superadminSection === "programs") && (
               <div className="grid gap-6 xl:grid-cols-2">
                 <Panel title="Wing programs and commerce overview">
                   <div className="grid grid-cols-2 gap-3">
@@ -1565,7 +1657,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               </Panel>
             )}
 
-            {profile.role === "superadmin" && (
+            {profile.role === "superadmin" && superadminSection === "programs" && (
               <Panel title="Platform actions" description="Use the school and wing selectors above for scoped administration.">
                 <div className="flex flex-wrap gap-3">
                   <Link href="/admin" className="rounded-full bg-ink px-5 py-3 text-sm font-bold text-white">Manage organization news</Link>
@@ -1580,6 +1672,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             </div>
           </div>
         )}
+          </section>
+        </div>
       </div>
     </main>
   );

@@ -88,27 +88,46 @@ export async function PATCH(request: NextRequest) {
   }
   const service = createSupabaseServiceClient();
   if (!service) return NextResponse.json({ error: "Account management is not configured." }, { status: 503 });
-  let body: { userId?: string; role?: string; schoolId?: string; wingId?: string; active?: boolean };
+  let body: { userId?: string; role?: string; schoolId?: string; wingId?: string; active?: boolean; password?: string };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
-  if (!body.userId || body.userId === actor.id || !adminRoles.includes(body.role ?? "")) {
-    return NextResponse.json({ error: "Choose another administrator and a valid role." }, { status: 400 });
+  if (!body.userId || body.userId === actor.id) {
+    return NextResponse.json({ error: "Choose another administrator account." }, { status: 400 });
   }
-  if ((body.role === "school_admin" && !body.schoolId) ||
-      (["wing_admin", "commerce_admin"].includes(body.role ?? "") && !body.wingId)) {
-    return NextResponse.json({ error: "The selected admin role requires a school or wing assignment." }, { status: 400 });
+  const { data: target, error: targetError } = await service.from("profiles")
+    .select("id, role").eq("id", body.userId).in("role", adminRoles).maybeSingle();
+  if (targetError) return NextResponse.json({ error: targetError.message }, { status: 500 });
+  if (!target) return NextResponse.json({ error: "Administrator account was not found." }, { status: 404 });
+
+  if (body.password !== undefined) {
+    if (typeof body.password !== "string" || body.password.length < 10 || body.password.length > 256) {
+      return NextResponse.json({ error: "A new password must be between 10 and 256 characters." }, { status: 400 });
+    }
+    const { error: passwordError } = await service.auth.admin.updateUserById(body.userId, { password: body.password });
+    if (passwordError) return NextResponse.json({ error: passwordError.message }, { status: 500 });
   }
-  const { error } = await service.from("profiles").update({
-    role: body.role,
-    school_id: body.role === "school_admin" ? body.schoolId : null,
-    wing_id: ["wing_admin", "commerce_admin"].includes(body.role ?? "") ? body.wingId : null,
-    ...(typeof body.active === "boolean" ? { active: body.active } : {}),
-  }).eq("id", body.userId).in("role", adminRoles);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ message: "Administrator account updated." });
+
+  if (body.role !== undefined || typeof body.active === "boolean") {
+    if (!adminRoles.includes(body.role ?? target.role)) {
+      return NextResponse.json({ error: "Choose a supported administrator role." }, { status: 400 });
+    }
+    const role = body.role ?? target.role;
+    if ((role === "school_admin" && body.schoolId === undefined) ||
+        (["wing_admin", "commerce_admin"].includes(role) && body.wingId === undefined)) {
+      return NextResponse.json({ error: "The selected admin role requires a school or wing assignment." }, { status: 400 });
+    }
+    const { error } = await service.from("profiles").update({
+      role,
+      school_id: role === "school_admin" ? body.schoolId : null,
+      wing_id: ["wing_admin", "commerce_admin"].includes(role) ? body.wingId : null,
+      ...(typeof body.active === "boolean" ? { active: body.active } : {}),
+    }).eq("id", body.userId).in("role", adminRoles);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+  return NextResponse.json({ message: body.password !== undefined ? "Administrator account updated and password reset." : "Administrator account updated." });
 }
 
 export async function DELETE(request: NextRequest) {
