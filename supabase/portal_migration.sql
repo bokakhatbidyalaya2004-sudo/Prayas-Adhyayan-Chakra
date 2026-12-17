@@ -217,7 +217,7 @@ create table if not exists public.fee_structures (
   wing_id text references public.wings(id),
   class_name text,
   fee_name text not null,
-  fee_type text not null check (fee_type in ('admission', 'monthly', 'yearly', 'other')),
+  fee_type text not null check (fee_type in ('admission', 'monthly', 'yearly', 'exam', 'other')),
   amount numeric(12,2) not null check (amount >= 0),
   academic_year text not null,
   active boolean not null default true,
@@ -250,13 +250,19 @@ create table if not exists public.student_invoices (
   created_at timestamptz not null default now()
 );
 
+alter table public.student_invoices
+  add column if not exists fee_type text not null default 'other';
+alter table public.student_invoices
+  drop constraint if exists student_invoices_fee_type_check,
+  add constraint student_invoices_fee_type_check check (fee_type in ('admission', 'monthly', 'yearly', 'exam', 'other'));
+
 create table if not exists public.payments (
   id uuid primary key default gen_random_uuid(),
   student_id uuid not null references public.students(id),
   invoice_id uuid references public.student_invoices(id),
   school_id text not null references public.schools(id),
   amount numeric(12,2) not null check (amount > 0),
-  payment_type text not null check (payment_type in ('admission', 'monthly', 'yearly', 'other')),
+  payment_type text not null check (payment_type in ('admission', 'monthly', 'yearly', 'exam', 'other')),
   method text not null check (method in ('cash', 'bank', 'upi', 'card')),
   reference_number text,
   status text not null default 'pending' check (status in ('pending', 'approved', 'declined')),

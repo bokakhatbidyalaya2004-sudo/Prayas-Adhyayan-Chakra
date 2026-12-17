@@ -21,8 +21,9 @@ The site uses Next.js, TypeScript, Tailwind CSS, and Supabase. It is designed to
 4. Open `supabase/schema.sql` in VS Code, copy all of it, paste it into the SQL Editor, and click **Run**.
 5. Create another SQL Editor query. Open `supabase/portal_migration.sql`, copy all of it, paste it into the query, and click **Run**. This adds the school, student, staff, fees, attendance, timetable, payments, and portal permissions.
 6. Create one more SQL Editor query. Open `supabase/admissions_migration.sql`, copy all of it, paste it into the query, and click **Run**. This adds the conditional application fields, private document storage, and manual admission-payment review.
-7. In Supabase, open **Project Settings → API Keys** (or **Project Settings → API** on the older screen). Copy the **Project URL**, a **publishable/anon key**, and a **secret/service_role key**. Keep the secret/service-role key private.
-8. Paste the values into `.env.local`:
+7. If the project already has the portal and admissions migrations, open `supabase/school_admin_fee_types.sql` in a new SQL Editor query and click **Run**. It enables exam fees and typed student invoices for the School Admin payment workflow. Fresh installs already receive these changes from `portal_migration.sql`.
+8. In Supabase, open **Project Settings → API Keys** (or **Project Settings → API** on the older screen). Copy the **Project URL**, a **publishable/anon key**, and a **secret/service_role key**. Keep the secret/service-role key private.
+9. Paste the values into `.env.local`:
 
    ```text
    NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
