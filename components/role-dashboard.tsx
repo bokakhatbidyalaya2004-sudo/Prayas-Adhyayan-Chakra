@@ -89,6 +89,22 @@ const roleTitles: Record<string, string> = {
   customer: "Customer account",
 };
 
+const SCHOOL_CLASS_OPTIONS = [
+  "Ankur", "Sopan", "Kuhi", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
+  "XI-SCIENCE", "XI-COMMERCE", "XI-ARTS", "XII-SCIENCE", "XII-COMMERCE", "XII-ARTS",
+];
+const SCHOOL_SECTION_OPTIONS = ["A", "B", "C", "D", "E"];
+const SCHOOL_ADMIN_SECTION_TITLES: Record<string, string> = {
+  dashboard: "Dashboard",
+  applications: "Applications",
+  students: "Students",
+  "fee-payments": "Fee Payments",
+  "teachers-staff": "Teachers and Staff",
+  classes: "Classes",
+  subjects: "Subjects",
+  timetable: "Time Table",
+};
+
 function value(row: Row, key: string): string {
   const item = row[key];
   if (typeof item === "string") return item;
@@ -112,6 +128,16 @@ function money(input: unknown): string {
     currency: "INR",
     maximumFractionDigits: 0,
   }).format(amount(input));
+}
+
+function escapeHtml(input: string): string {
+  return input.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\"": "&quot;",
+    "'": "&#39;",
+  })[character] ?? character);
 }
 
 function textDate(input: string): string {
@@ -222,6 +248,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const [selectedWing, setSelectedWing] = useState(profile.wing_id ?? "");
   const [selectedSchoolId, setSelectedSchoolId] = useState("");
   const [superadminSection, setSuperadminSection] = useState("overview");
+  const [schoolAdminSection, setSchoolAdminSection] = useState("dashboard");
+  const [adminTimetableSection, setAdminTimetableSection] = useState("");
   const [summaryPeriod, setSummaryPeriod] = useState<"day" | "week" | "month" | "year">("month");
   const [studentSearch, setStudentSearch] = useState("");
   const [studentSort, setStudentSort] = useState<"name" | "school" | "class">("name");
@@ -282,11 +310,11 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       ["students", supabase.from("students").select("id, user_id, student_code, full_name, phone, guardian_name, guardian_phone, school_id, class_section_id, roll_number, admission_year, status, created_at").order("full_name").limit(500)],
       ["staff", supabase.from("staff").select("id, user_id, school_id, wing_id, full_name, phone, email, designation, employment_type, approval_status, active").order("full_name").limit(500)],
       ["compensation", supabase.from("staff_compensation").select("staff_id, monthly_salary, effective_from").order("effective_from", { ascending: false }).limit(500)],
-      ["admissions", supabase.from("admissions").select("id, school_id, applicant_name, date_of_birth, phone, guardian_name, guardian_phone, requested_class, requested_stream, father_name, mother_name, gender, aadhaar_last4, caste_category, email, address, pin_code, father_guardian_income, mother_guardian_income, transport_required, hostel_required, class_x_details, stream_subjects, status, created_at").in("status", ["pending", "approved"]).order("created_at", { ascending: false }).limit(500)],
+      ["admissions", supabase.from("admissions").select("id, school_id, applicant_name, date_of_birth, phone, guardian_name, guardian_phone, requested_class, requested_stream, father_name, mother_name, gender, aadhaar_last4, caste_category, email, address, pin_code, father_guardian_income, mother_guardian_income, transport_required, hostel_required, class_x_details, stream_subjects, status, created_at").order("created_at", { ascending: false }).limit(500)],
       ["admissionDocuments", supabase.from("admission_documents").select("id, admission_id, document_type, storage_path, created_at").order("created_at", { ascending: false }).limit(1000)],
-      ["admissionPayments", supabase.from("admission_payments").select("id, admission_id, school_id, amount, method, reference_number, proof_path, status, created_at").eq("status", "pending").order("created_at", { ascending: false }).limit(200)],
-      ["payments", supabase.from("payments").select("id, student_id, school_id, amount, payment_type, method, reference_number, status, payment_date, submitted_by, created_at").order("created_at", { ascending: false }).limit(500)],
-      ["invoices", supabase.from("student_invoices").select("id, student_id, fee_structure_id, description, amount_due, due_date, status, created_at").order("due_date").limit(500)],
+      ["admissionPayments", supabase.from("admission_payments").select("id, admission_id, school_id, amount, method, reference_number, proof_path, status, created_at").order("created_at", { ascending: false }).limit(500)],
+      ["payments", supabase.from("payments").select("id, student_id, invoice_id, school_id, amount, payment_type, method, reference_number, status, payment_date, submitted_by, created_at").order("created_at", { ascending: false }).limit(500)],
+      ["invoices", supabase.from("student_invoices").select("id, student_id, fee_structure_id, fee_type, description, amount_due, due_date, status, created_at").order("due_date").limit(500)],
       ["timetable", supabase.from("timetable_slots").select("id, school_id, class_section_id, subject_id, teacher_id, weekday, period_number, starts_at, ends_at, room").order("weekday").order("period_number").limit(500)],
       ["subjects", supabase.from("subjects").select("id, school_id, class_section_id, name").order("name").limit(500)],
       ["expenses", supabase.from("expenses").select("id, school_id, wing_id, description, category, amount, method, expense_date, created_at").order("expense_date", { ascending: false }).limit(500)],
@@ -689,8 +717,10 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       invoice_id: value(invoice, "id"),
       school_id: profile.school_id,
       amount: amount(form.get("amount")),
-      payment_type: ["admission", "monthly", "yearly"].includes(value(feeStructure ?? {}, "fee_type"))
-        ? value(feeStructure ?? {}, "fee_type")
+      payment_type: ["admission", "monthly", "yearly", "exam"].includes(value(invoice, "fee_type"))
+        ? value(invoice, "fee_type")
+        : ["admission", "monthly", "yearly", "exam"].includes(value(feeStructure ?? {}, "fee_type"))
+          ? value(feeStructure ?? {}, "fee_type")
         : "other",
       method: String(form.get("method") ?? "cash"),
       reference_number: String(form.get("reference_number") ?? "").trim() || null,
@@ -711,6 +741,13 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const isSchoolAdmin = profile.role === "school_admin";
   const isSuperadmin = profile.role === "superadmin";
   const isSchoolManager = isSchoolAdmin || isSuperadmin;
+  const adminSectionVisible = (superadminPage: string, schoolAdminPage: string) => (
+    isSuperadmin
+      ? superadminSection === superadminPage
+      : isSchoolAdmin
+        ? schoolAdminSection === schoolAdminPage
+        : true
+  );
   const schoolsById = new Map(data.schools.map((school) => [value(school, "id"), value(school, "name")]));
   const sectionName = (id: string) => {
     const section = classById.get(id);
@@ -750,7 +787,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     ? data.invoices
     : data.invoices.filter((invoice) => value(invoice, "student_id") === profile.student_id);
   const pendingPayments = data.payments.filter((payment) => value(payment, "status") === "pending");
-  const pendingAdmissions = data.admissions.filter((admission) => value(admission, "status") === "pending");
+  const reviewablePayments = pendingPayments.filter((payment) => isSuperadmin || value(payment, "method") === "cash");
+  const visibleAdmissions = data.admissions;
   const admissionsById = new Map(data.admissions.map((admission) => [value(admission, "id"), admission]));
   const pendingAdmissionPayments = data.admissionPayments.filter((payment) => value(payment, "status") === "pending");
   const outstandingBalance = (invoice: Row) => Math.max(
@@ -764,6 +802,43 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const currentPeriod = (
     name: "collections" | "expenses" | "net_cash" | "net_bank",
   ) => summary?.[name] ?? {};
+  const downloadAdmissionForm = (admission: Row) => {
+    const applicationFields: Array<[string, string]> = [
+      ["Applicant name", value(admission, "applicant_name")],
+      ["Requested class", value(admission, "requested_class")],
+      ["Requested stream", value(admission, "requested_stream") || "—"],
+      ["Date of birth", textDate(value(admission, "date_of_birth"))],
+      ["Gender", value(admission, "gender")],
+      ["Phone", value(admission, "phone")],
+      ["Email", value(admission, "email") || "—"],
+      ["Father", value(admission, "father_name")],
+      ["Mother", value(admission, "mother_name")],
+      ["Guardian", value(admission, "guardian_name")],
+      ["Address", value(admission, "address")],
+      ["PIN code", value(admission, "pin_code")],
+      ["Caste category", value(admission, "caste_category")],
+      ["Application status", value(admission, "status")],
+      ["Submitted", textDate(value(admission, "created_at"))],
+    ];
+    const rows = applicationFields.map(([label, item]) =>
+      `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(item || "—")}</td></tr>`,
+    ).join("");
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>PACB admission application</title><style>body{font:14px Arial,sans-serif;color:#17231b;margin:36px}h1{font-size:22px}p{color:#5f6e63}table{border-collapse:collapse;width:100%;margin-top:24px}th,td{border:1px solid #d6ded7;padding:10px;text-align:left;vertical-align:top}th{width:30%;background:#f3f6f3}@media print{body{margin:18mm}}</style></head><body><h1>Prayas Adhyayan Chakra</h1><p>Admission application record · ${escapeHtml(value(admission, "school_id"))}</p><table>${rows}</table><p>Private school record. Handle in accordance with PACB privacy procedures.</p></body></html>`;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = window.document.createElement("a");
+    link.href = url;
+    link.download = `PACB-application-${value(admission, "id").replace(/[^a-zA-Z0-9_-]/g, "") || "record"}.html`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const schoolAdminSections = data.sections.filter((section) => isSuperadmin || value(section, "school_id") === profile.school_id);
+  const selectedTimetableSection = schoolAdminSections.find((section) => value(section, "id") === adminTimetableSection) ?? schoolAdminSections[0];
+  const timetableDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const timetablePeriods = Array.from(new Set(data.timetable
+    .filter((slot) => !selectedTimetableSection || value(slot, "class_section_id") === value(selectedTimetableSection, "id"))
+    .map((slot) => Number(slot.period_number))))
+    .sort((left, right) => left - right);
   const schoolFinanceRows = (summary?.school_breakdown ?? []).map((school) => ({
     id: value(school, "school_id"),
     name: value(school, "school_name"),
@@ -799,7 +874,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
 
   return (
     <main className="min-h-screen bg-[#f1f3eb]">
-      {!isSuperadmin && <header className="border-b border-ink/10 bg-white">
+      {!isSuperadmin && !isSchoolAdmin && <header className="border-b border-ink/10 bg-white">
         <div className={`mx-auto flex items-center justify-between gap-4 px-5 py-4 lg:px-8 ${isSuperadmin ? "max-w-none" : "max-w-7xl"}`}>
           <div className="flex items-center gap-3">
             <div className="rounded-xl bg-[#e9eee5] p-2 text-leaf"><ShieldCheck size={23} aria-hidden="true" /></div>
@@ -820,8 +895,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
         </div>
       </header>}
 
-      <div className={isSuperadmin ? "w-full" : "mx-auto max-w-7xl px-5 py-8 sm:py-10 lg:px-8"}>
-        {!isSuperadmin && (
+      <div className={isSuperadmin || isSchoolAdmin ? "w-full" : "mx-auto max-w-7xl px-5 py-8 sm:py-10 lg:px-8"}>
+        {!isSuperadmin && !isSchoolAdmin && (
           <>
             <Link href="/" className="mb-5 inline-flex items-center gap-2 text-sm font-bold text-leaf hover:underline">
               <ArrowLeft size={15} aria-hidden="true" /> PACB public website
@@ -832,7 +907,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             </p>
           </>
         )}
-        <div className={isSuperadmin ? "min-h-screen lg:grid lg:grid-cols-[280px_minmax(0,1fr)]" : ""}>
+        <div className={isSuperadmin ? "min-h-screen lg:grid lg:grid-cols-[280px_minmax(0,1fr)]" : isSchoolAdmin ? "min-h-screen lg:grid lg:grid-cols-[264px_minmax(0,1fr)]" : ""}>
           {isSuperadmin && (
             <aside className="border-b border-white/10 bg-[#102d26] text-white lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-b-0 lg:border-r lg:border-[#dbe5dd]">
               <div className="flex h-full flex-col px-4 py-5 sm:px-5 lg:px-6 lg:py-7">
@@ -868,7 +943,86 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               </div>
             </aside>
           )}
-          <section className={isSuperadmin ? "min-w-0 bg-[#f4f6f3] px-4 py-6 sm:px-7 lg:px-9 lg:py-8 xl:px-12" : ""}>
+          {isSchoolAdmin && (
+            <aside className="border-b border-black/10 bg-[#151515] text-white lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-b-0 lg:border-r lg:border-black/10">
+              <div className="flex h-full flex-col px-4 py-5 sm:px-5 lg:px-6 lg:py-7">
+                <div className="mb-7 hidden items-center gap-3 lg:flex">
+                  <span className="rounded-2xl bg-red-600 p-3 text-white shadow-lg shadow-red-950/30"><Building2 size={21} /></span>
+                  <div>
+                    <p className="text-sm font-bold tracking-[.08em]">PACB SCHOOL</p>
+                    <p className="mt-1 text-[10px] font-semibold uppercase tracking-[.2em] text-white/45">Admin workspace</p>
+                  </div>
+                </div>
+                <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[.2em] text-white/40 lg:block">School management</p>
+                <nav aria-label="School admin sections" className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
+                  {[
+                    { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+                    { id: "applications", label: "Applications", icon: ClipboardList },
+                    { id: "students", label: "Students", icon: GraduationCap },
+                    { id: "fee-payments", label: "Fee Payments", icon: Banknote },
+                    { id: "teachers-staff", label: "Teachers and Staff", icon: Users },
+                    { id: "classes", label: "Classes", icon: BookOpen },
+                    { id: "subjects", label: "Subjects", icon: ClipboardCheck },
+                    { id: "timetable", label: "Time Table", icon: CalendarDays },
+                  ].map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setSchoolAdminSection(id)}
+                      aria-current={schoolAdminSection === id ? "page" : undefined}
+                      className={`flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition ${schoolAdminSection === id ? "border-red-500 bg-red-600 text-white shadow-lg shadow-red-950/25" : "border-transparent text-white/65 hover:border-white/10 hover:bg-white/[.07] hover:text-white"}`}
+                    >
+                      <Icon size={18} aria-hidden="true" /><span>{label}</span>
+                    </button>
+                  ))}
+                </nav>
+                <div className="mt-auto hidden border-t border-white/10 pt-5 lg:block">
+                  <div className="mb-3 rounded-2xl border border-white/10 bg-white/[.04] px-3.5 py-3">
+                    <p className="text-[10px] font-bold uppercase tracking-[.16em] text-white/40">Assigned school</p>
+                    <p className="mt-1 text-xs font-medium text-white/80">{profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : "No school assigned"}</p>
+                    <p className="mt-2 truncate text-[11px] text-white/50">{email}</p>
+                  </div>
+                  <Link href="/" className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-medium text-white/60 transition hover:bg-white/10 hover:text-white">
+                    <ArrowLeft size={16} aria-hidden="true" /> Return to public site
+                  </Link>
+                </div>
+              </div>
+            </aside>
+          )}
+          <section className={isSuperadmin || isSchoolAdmin ? "min-w-0 bg-[#f4f6f3] px-4 py-6 sm:px-7 lg:px-9 lg:py-8 xl:px-12" : ""}>
+            {isSchoolAdmin && (
+              <>
+                <div className="mb-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e1e8e2] bg-white px-4 py-3.5 shadow-sm sm:px-5">
+                  <div className="flex items-center gap-3">
+                    <div className="rounded-xl bg-red-50 p-2.5 text-red-600"><Building2 size={19} aria-hidden="true" /></div>
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-[.12em] text-[#414141]">School operations</p>
+                      <p className="mt-0.5 text-xs text-[#829087]">{profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : "School not assigned"} · {email}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Link href="/admin" className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:bg-[#f1f6f2]">
+                      <Newspaper size={16} aria-hidden="true" /><span className="hidden sm:inline">News</span>
+                    </Link>
+                    <button onClick={signOut} className="inline-flex items-center gap-2 rounded-xl border border-[#e5e9e5] px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:border-[#cbd8ce] hover:bg-[#f8faf8]">
+                      <LogOut size={16} aria-hidden="true" /><span className="hidden sm:inline">Sign out</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#dfe5df] pb-5">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[.18em] text-red-600">School management</p>
+                    <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#171717] sm:text-4xl">
+                      {SCHOOL_ADMIN_SECTION_TITLES[schoolAdminSection] ?? "School management"}
+                    </h1>
+                    <p className="mt-2 text-sm text-[#6c7e73]">Records and actions are limited to your assigned school.</p>
+                  </div>
+                  <span className="rounded-full border border-red-100 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700">
+                    {profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : "School access required"}
+                  </span>
+                </div>
+              </>
+            )}
             {isSuperadmin && (
               <>
               <div className="mb-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e1e8e2] bg-white px-4 py-3.5 shadow-sm sm:px-5">
@@ -1059,7 +1213,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
 
             {isSchoolManager && (
               <>
-                {(!isSuperadmin || superadminSection === "overview") && (
+                {adminSectionVisible("overview", "dashboard") && (
                   <>
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   <Stat label="Active students" value={String(summary?.student_count ?? data.students.length)} icon={GraduationCap} />
@@ -1208,14 +1362,19 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                 </div>
                   </>
                 )}
-                {(!isSuperadmin || superadminSection === "admissions") && (
+                {(isSuperadmin
+                  ? superadminSection === "admissions"
+                  : isSchoolAdmin
+                    ? ["applications", "fee-payments"].includes(schoolAdminSection)
+                    : true) && (
                   <>
                 <div className="grid gap-6 xl:grid-cols-2">
-                  <Panel title="Admission applications" description="Review the application and private documents, then assign a class/section and roll number.">
-                    {pendingAdmissions.length ? <div className="space-y-4">{pendingAdmissions.map((admission) => {
+                  {adminSectionVisible("admissions", "applications") && <Panel title="Admission applications" description="Review each application and its private documents, then assign a class/section and roll number.">
+                    {visibleAdmissions.length ? <div className="space-y-4">{visibleAdmissions.map((admission) => {
                       const classXDetails = objectValue(admission.class_x_details);
                       const classXMarks = objectValue(classXDetails.marks);
                       const documents = data.admissionDocuments.filter((document) => value(document, "admission_id") === value(admission, "id"));
+                      const admissionPayment = data.admissionPayments.find((payment) => value(payment, "admission_id") === value(admission, "id"));
                       const subjects = Array.isArray(admission.stream_subjects)
                         ? admission.stream_subjects.filter((subject): subject is string => typeof subject === "string")
                         : [];
@@ -1227,9 +1386,16 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                             <p className="mt-1 text-xs text-ink/55">
                               {schoolsById.get(value(admission, "school_id")) ?? value(admission, "school_id")} · {value(admission, "requested_class")} · {value(admission, "phone")}
                             </p>
+                            <p className="mt-1 text-xs text-ink/55">Payment: {value(admissionPayment ?? {}, "method") || "Not recorded"} · {value(admissionPayment ?? {}, "status") || "Not submitted"}</p>
                           </div>
-                          <p className="text-xs text-ink/55">Submitted {textDate(value(admission, "created_at"))}</p>
+                          <div className="flex items-start gap-2">
+                            <span className="rounded-full bg-[#f1f5f1] px-2.5 py-1 text-xs font-semibold capitalize text-[#426650]">{value(admission, "status")}</span>
+                            <button type="button" onClick={() => downloadAdmissionForm(admission)} className="inline-flex items-center gap-1.5 rounded-full border border-ink/15 px-3 py-1.5 text-xs font-bold text-ink">
+                              <Download size={14} aria-hidden="true" /> Download
+                            </button>
+                          </div>
                         </div>
+                        <p className="mt-2 text-xs text-ink/55">Submitted {textDate(value(admission, "created_at"))}</p>
                         <details className="mt-3 rounded-xl bg-[#f7f8f4] p-3">
                           <summary className="cursor-pointer text-sm font-bold text-leaf">Application details and documents</summary>
                           <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
@@ -1273,7 +1439,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                             {!documents.length && <span className="text-xs text-ink/50">No documents found.</span>}
                           </div>
                         </details>
-                        <form onSubmit={(event) => {
+                        {value(admission, "status") === "pending" && <form onSubmit={(event) => {
                           event.preventDefault();
                           void decideAdmission(admission, "approved", event.currentTarget);
                         }} className="mt-4 grid gap-2 sm:grid-cols-3">
@@ -1287,23 +1453,49 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                             <button disabled={busy} className="inline-flex items-center gap-1 rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white"><Check size={14} /> Approve</button>
                             <button type="button" disabled={busy} onClick={() => void decideAdmission(admission, "declined")} className="inline-flex items-center gap-1 rounded-full border border-red-200 px-4 py-2 text-xs font-bold text-red-800"><X size={14} /> Decline</button>
                           </div>
-                        </form>
+                        </form>}
                       </div>
-                    );})}</div> : <Empty>No pending admission applications.</Empty>}
-                  </Panel>
-                  <Panel title="Payment approvals" description="Approve or decline pending cash, bank, UPI, and card payment claims.">
-                    {pendingPayments.length ? <div className="space-y-3">{pendingPayments.map((payment) => {
+                    );})}</div> : <Empty>No admission applications have been submitted.</Empty>}
+                  </Panel>}
+                  {adminSectionVisible("admissions", "fee-payments") && <Panel title="Payment approvals" description={isSchoolAdmin ? "Approve cash payments after checking the receipt. Online payments await payment-provider integration." : "Review pending cash, bank, UPI, and card payment claims."}>
+                    {reviewablePayments.length ? <div className="space-y-3">{reviewablePayments.map((payment) => {
                       const student = studentById.get(value(payment, "student_id"));
                       return <div key={value(payment, "id")} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7f8f4] p-3">
-                        <div><p className="font-semibold text-ink">{value(student ?? {}, "full_name") || "Student"} · {money(payment.amount)}</p><p className="mt-1 text-xs text-ink/55">{value(payment, "payment_type")} · {value(payment, "method")} · {textDate(value(payment, "payment_date"))}</p></div>
+                        <div>
+                          <p className="font-semibold text-ink">{value(student ?? {}, "full_name") || "Student"} · {money(payment.amount)}</p>
+                          <p className="mt-1 text-xs text-ink/55">{sectionName(value(student ?? {}, "class_section_id"))} · Roll {value(student ?? {}, "roll_number") || "—"}</p>
+                          <p className="mt-1 text-xs text-ink/55">{value(payment, "payment_type")} · {value(payment, "method").toUpperCase()} · {value(data.invoices.find((invoice) => value(invoice, "id") === value(payment, "invoice_id")) ?? {}, "description") || "Fee"} · {textDate(value(payment, "payment_date"))}</p>
+                        </div>
                         <div className="flex gap-2">
                           <button onClick={() => void decidePayment(payment, "approved")} disabled={busy} className="rounded-full bg-leaf px-3 py-2 text-xs font-bold text-white">Approve</button>
                           <button onClick={() => void decidePayment(payment, "declined")} disabled={busy} className="rounded-full border border-red-200 px-3 py-2 text-xs font-bold text-red-800">Decline</button>
                         </div>
                       </div>;
                     })}</div> : <Empty>No pending payment claims.</Empty>}
-                  </Panel>
-                  <Panel title="Admission payment approvals" description="Admission fees are recorded in the school collection totals after approval. Approve the application first.">
+                  </Panel>}
+                  {adminSectionVisible("admissions", "fee-payments") && <Panel title="Payment history" description="Review fee type, student class, payment method, and current approval status.">
+                    {data.payments.length ? (
+                      <div className="max-h-[34rem] space-y-3 overflow-auto">
+                        {data.payments.map((payment) => {
+                          const student = studentById.get(value(payment, "student_id"));
+                          const invoice = data.invoices.find((item) => value(item, "id") === value(payment, "invoice_id"));
+                          return (
+                            <div key={value(payment, "id")} className="rounded-xl border border-ink/10 bg-white p-3 text-sm">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div>
+                                  <p className="font-bold text-ink">{value(student ?? {}, "full_name") || "Student"} · {money(payment.amount)}</p>
+                                  <p className="mt-1 text-xs text-ink/60">{sectionName(value(student ?? {}, "class_section_id"))} · Roll {value(student ?? {}, "roll_number") || "—"}</p>
+                                </div>
+                                <span className="rounded-full bg-[#f1f5f1] px-2.5 py-1 text-xs font-semibold capitalize text-[#426650]">{value(payment, "status")}</span>
+                              </div>
+                              <p className="mt-2 text-xs text-ink/60">{value(payment, "payment_type")} · {value(payment, "method").toUpperCase()} · {value(invoice ?? {}, "description") || "Fee"} · {textDate(value(payment, "payment_date"))}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : <Empty>No student fee payments have been recorded.</Empty>}
+                  </Panel>}
+                  {adminSectionVisible("admissions", "applications") && <Panel title="Admission payment approvals" description="Admission fees are recorded in the school collection totals after approval. Approve the application first.">
                     {pendingAdmissionPayments.length ? <div className="space-y-3">{pendingAdmissionPayments.map((payment) => {
                       const admission = admissionsById.get(value(payment, "admission_id"));
                       const proof = data.admissionDocuments.find((document) => value(document, "storage_path") === value(payment, "proof_path"));
@@ -1322,14 +1514,18 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                         </div>
                       </div>;
                     })}</div> : <Empty>No pending admission payments.</Empty>}
-                  </Panel>
+                  </Panel>}
                 </div>
                   </>
                 )}
-                {(!isSuperadmin || superadminSection === "schools") && (
+                {(isSuperadmin
+                  ? superadminSection === "schools"
+                  : isSchoolAdmin
+                    ? ["teachers-staff", "classes", "subjects", "timetable", "fee-payments", "dashboard", "students"].includes(schoolAdminSection)
+                    : true) && (
                   <>
                 <div className="grid gap-6 xl:grid-cols-2">
-                  <Panel title="Teacher accounts" description="School admins create teacher accounts; only superadmins can approve access.">
+                  {adminSectionVisible("schools", "teachers-staff") && <Panel title="Teacher accounts" description="Create teacher accounts here. New teachers remain inactive until a superadmin approves them.">
                     <form onSubmit={(event) => {
                       const form = new FormData(event.currentTarget);
                       event.preventDefault();
@@ -1351,7 +1547,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <FormInput label="Initial password" name="password" type="password" min="10" />
                       <FormInput label="Designation / subject" name="designation" />
                       <FormInput label="Monthly salary (₹)" name="salary" type="number" min="0" required={false} />
-                      <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white sm:col-span-2">Create for approval</button>
+                      <button disabled={busy} className="rounded-full bg-red-600 px-4 py-3 text-sm font-bold text-white sm:col-span-2">Create for approval</button>
                     </form>
                     <div className="mt-6 space-y-3">
                       {data.staff.filter((staff) => value(staff, "employment_type") === "teacher").map((staff) => {
@@ -1392,29 +1588,55 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                         </div>;
                       })}
                     </div>
-                  </Panel>
-                  <Panel title="Class sections & subjects">
+                  </Panel>}
+                  {adminSectionVisible("schools", "teachers-staff") && <Panel title="Add staff member" description="Add non-teaching staff and record their current monthly salary. This does not create a login account.">
+                    <form onSubmit={(event) => {
+                      const form = new FormData(event.currentTarget);
+                      event.preventDefault();
+                      void apiAction("/api/management/teachers", "POST", {
+                        employmentType: "staff",
+                        fullName: form.get("full_name"),
+                        phone: form.get("phone"),
+                        email: form.get("email"),
+                        designation: form.get("designation"),
+                        schoolId: profile.school_id ?? form.get("school_id"),
+                        salary: Number(form.get("salary") ?? 0),
+                      });
+                      event.currentTarget.reset();
+                    }} className="grid gap-3 sm:grid-cols-2">
+                      <FormInput label="Staff name" name="full_name" />
+                      <FormInput label="Phone number" name="phone" type="tel" />
+                      <FormInput label="Email (optional)" name="email" type="email" required={false} />
+                      <FormInput label="Designation" name="designation" />
+                      <FormInput label="Monthly salary (₹)" name="salary" type="number" min="0" required={false} />
+                      <button disabled={busy} className="rounded-full bg-red-600 px-4 py-3 text-sm font-bold text-white">Add staff member</button>
+                    </form>
+                    {data.staff.filter((person) => value(person, "employment_type") === "staff").length ? (
+                      <div className="mt-5 space-y-3">
+                        {data.staff.filter((person) => value(person, "employment_type") === "staff").map((person) => {
+                          const salary = data.compensation.find((row) => value(row, "staff_id") === value(person, "id"));
+                          return (
+                            <div key={value(person, "id")} className="flex flex-wrap items-center justify-between gap-3 border-t border-ink/10 pt-3 text-sm">
+                              <div>
+                                <p className="font-semibold text-ink">{value(person, "full_name")} · {value(person, "designation")}</p>
+                                <p className="text-xs text-ink/55">{value(person, "phone")} · {value(person, "active") === "true" ? "Active" : "Inactive"} · {money(salary?.monthly_salary)}</p>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : <Empty>No staff members have been added.</Empty>}
+                  </Panel>}
+                  {adminSectionVisible("schools", "classes") && <Panel title="Classes & sections">
                     <form onSubmit={(event) => void submitInsert(event, "class_sections", (form) => ({
                       school_id: profile.school_id ?? String(form.get("school_id") ?? ""),
                       class_name: String(form.get("class_name") ?? "").trim(),
                       section_name: String(form.get("section_name") ?? "").trim(),
                     }))} className="grid gap-3 sm:grid-cols-2">
                       {isSuperadmin && <FormSelect label="School" name="school_id" options={data.schools.map((school) => ({ value: value(school, "id"), label: value(school, "name") }))} />}
-                      <FormInput label="Class" name="class_name" placeholder="e.g. Class VI" />
-                      <FormInput label="Section" name="section_name" placeholder="e.g. A" />
+                      <FormSelect label="Class" name="class_name" options={SCHOOL_CLASS_OPTIONS.map((item) => ({ value: item, label: item }))} />
+                      <FormSelect label="Section" name="section_name" options={SCHOOL_SECTION_OPTIONS.map((item) => ({ value: item, label: item }))} />
                       <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Add section</button>
-                    </form>
-                    <form onSubmit={(event) => void submitInsert(event, "subjects", (form) => {
-                      const section = data.sections.find((row) => value(row, "id") === String(form.get("class_section_id") ?? ""));
-                      return {
-                        school_id: profile.school_id ?? value(section ?? {}, "school_id"),
-                        class_section_id: String(form.get("class_section_id") ?? ""),
-                        name: String(form.get("name") ?? "").trim(),
-                      };
-                    })} className="mt-5 grid gap-3 sm:grid-cols-2">
-                      <FormSelect label="Class / section" name="class_section_id" options={data.sections.filter((section) => isSuperadmin || value(section, "school_id") === profile.school_id).map((section) => ({ value: value(section, "id"), label: sectionName(value(section, "id")) }))} />
-                      <FormInput label="Subject" name="name" />
-                      <button disabled={busy} className="rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white">Add subject</button>
                     </form>
                     <div className="mt-5 space-y-2 text-sm">{data.sections.filter((section) => isSuperadmin || value(section, "school_id") === profile.school_id).map((section) => (
                       <div key={value(section, "id")} className="flex items-center justify-between rounded-lg bg-[#f7f8f4] px-3 py-2">
@@ -1422,10 +1644,41 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                         <button onClick={() => void deleteRow("class_sections", value(section, "id"))} aria-label={`Delete ${sectionName(value(section, "id"))}`} className="text-red-700"><Trash2 size={15} /></button>
                       </div>
                     ))}</div>
-                  </Panel>
+                  </Panel>}
+                  {adminSectionVisible("schools", "subjects") && <Panel title="Subjects">
+                    <form onSubmit={(event) => void submitInsert(event, "subjects", (form) => {
+                      const section = data.sections.find((row) => value(row, "id") === String(form.get("class_section_id") ?? ""));
+                      return {
+                        school_id: profile.school_id ?? value(section ?? {}, "school_id"),
+                        class_section_id: String(form.get("class_section_id") ?? ""),
+                        name: String(form.get("name") ?? "").trim(),
+                      };
+                    })} className="grid gap-3 sm:grid-cols-2">
+                      <FormSelect label="Class / section" name="class_section_id" options={data.sections.filter((section) => isSuperadmin || value(section, "school_id") === profile.school_id).map((section) => ({ value: value(section, "id"), label: sectionName(value(section, "id")) }))} />
+                      <FormInput label="Subject" name="name" placeholder="e.g. English, Science, Maths" />
+                      <button disabled={busy} className="rounded-full bg-red-600 px-4 py-3 text-sm font-bold text-white">Add subject</button>
+                    </form>
+                    {data.subjects.length ? (
+                      <div className="mt-5 space-y-2 text-sm">
+                        {data.subjects.map((subject) => (
+                          <div key={value(subject, "id")} className="flex items-center justify-between gap-3 rounded-lg bg-[#f7f8f4] px-3 py-2">
+                            <span>{sectionName(value(subject, "class_section_id"))} · {value(subject, "name")}</span>
+                            <button onClick={() => void deleteRow("subjects", value(subject, "id"))} aria-label={`Delete ${value(subject, "name")}`} className="text-red-700"><Trash2 size={15} /></button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <Empty>No subjects have been created for this school yet.</Empty>}
+                  </Panel>}
                 </div>
                 <div className="grid gap-6 xl:grid-cols-2">
-                  <Panel title="Weekly timetable" description="Assign a teacher, subject, class, weekday, and period.">
+                  {adminSectionVisible("schools", "timetable") && <Panel title="Weekly timetable" description="Assign a teacher, subject, class, weekday, and period.">
+                    <label className="mb-4 block max-w-sm text-sm font-semibold text-ink">
+                      Show class timetable
+                      <select value={selectedTimetableSection ? value(selectedTimetableSection, "id") : ""} onChange={(event) => setAdminTimetableSection(event.target.value)} className="mt-2 block w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm">
+                        <option value="">Select class / section</option>
+                        {schoolAdminSections.map((section) => <option key={value(section, "id")} value={value(section, "id")}>{sectionName(value(section, "id"))}</option>)}
+                      </select>
+                    </label>
                     <form onSubmit={(event) => void submitInsert(event, "timetable_slots", (form) => {
                       const section = data.sections.find((row) => value(row, "id") === String(form.get("class_section_id") ?? ""));
                       return {
@@ -1450,16 +1703,46 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <FormInput label="Room" name="room" required={false} />
                       <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white sm:col-span-2">Add period</button>
                     </form>
-                    <div className="mt-5 max-h-60 space-y-2 overflow-auto text-sm">{data.timetable.map((slot) => (
-                      <div key={value(slot, "id")} className="flex items-center justify-between rounded-lg bg-[#f7f8f4] px-3 py-2">
-                        <span>{sectionName(value(slot, "class_section_id"))} · P{value(slot, "period_number")} · {value(subjectById.get(value(slot, "subject_id")) ?? {}, "name")} · {value(staffById.get(value(slot, "teacher_id")) ?? {}, "full_name")}</span>
-                        <button onClick={() => void deleteRow("timetable_slots", value(slot, "id"))} aria-label="Delete timetable period" className="text-red-700"><Trash2 size={15} /></button>
+                    {selectedTimetableSection && timetablePeriods.length ? (
+                      <div className="mt-5 overflow-x-auto rounded-xl border border-ink/10">
+                        <table className="w-full min-w-[720px] border-collapse text-left text-xs" aria-label={`${sectionName(value(selectedTimetableSection, "id"))} weekly timetable`}>
+                          <thead className="bg-[#f5f7f3] text-ink/60">
+                            <tr><th className="px-3 py-3">Weekday</th>{timetablePeriods.map((period) => <th key={period} className="px-3 py-3">Period {period}</th>)}</tr>
+                          </thead>
+                          <tbody className="divide-y divide-ink/10">
+                            {timetableDays.map((day, dayIndex) => (
+                              <tr key={day}>
+                                <th className="whitespace-nowrap px-3 py-3 font-semibold text-ink">{day}</th>
+                                {timetablePeriods.map((period) => {
+                                  const slot = data.timetable.find((item) =>
+                                    value(item, "class_section_id") === value(selectedTimetableSection, "id")
+                                    && Number(item.weekday) === dayIndex + 1
+                                    && Number(item.period_number) === period,
+                                  );
+                                  return (
+                                    <td key={period} className="min-w-36 border-l border-ink/10 px-3 py-2 align-top">
+                                      {slot ? (
+                                        <div className="space-y-1">
+                                          <p className="font-bold text-ink">{value(subjectById.get(value(slot, "subject_id")) ?? {}, "name")}</p>
+                                          <p className="text-ink/60">{value(staffById.get(value(slot, "teacher_id")) ?? {}, "full_name")}</p>
+                                          <p className="text-ink/50">{value(slot, "starts_at")}–{value(slot, "ends_at")}</p>
+                                          <button type="button" onClick={() => void deleteRow("timetable_slots", value(slot, "id"))} className="text-red-700 underline">Remove</button>
+                                        </div>
+                                      ) : <span className="text-ink/30">—</span>}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
-                    ))}</div>
-                  </Panel>
-                  <Panel title="Create student fee invoice">
+                    ) : <Empty>{selectedTimetableSection ? "No periods are assigned to this class yet." : "Create a class section to start the timetable."}</Empty>}
+                  </Panel>}
+                  {adminSectionVisible("schools", "fee-payments") && <Panel title="Create student fee invoice">
                     <form onSubmit={(event) => void submitInsert(event, "student_invoices", (form) => ({
                       student_id: String(form.get("student_id") ?? ""),
+                      fee_type: String(form.get("fee_type") ?? "monthly"),
                       description: String(form.get("description") ?? "").trim(),
                       amount_due: Number(form.get("amount_due")),
                       due_date: String(form.get("due_date") ?? ""),
@@ -1467,6 +1750,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       created_by: profile.id,
                     }))} className="grid gap-3 sm:grid-cols-2">
                       <FormSelect label="Student" name="student_id" options={data.students.map((student) => ({ value: value(student, "id"), label: `${value(student, "student_code")} · ${value(student, "full_name")} · ${sectionName(value(student, "class_section_id"))}` }))} />
+                      <FormSelect label="Fee type" name="fee_type" options={["monthly", "yearly", "exam"].map((item) => ({ value: item, label: item === "exam" ? "Exam fee" : `${item[0].toUpperCase()}${item.slice(1)} fee` }))} />
                       <FormInput label="Fee description" name="description" placeholder="Monthly fee - July" />
                       <FormInput label="Amount (₹)" name="amount_due" type="number" min="0" />
                       <FormInput label="Due date" name="due_date" type="date" />
@@ -1478,10 +1762,10 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                         <span>{value(studentById.get(value(invoice, "student_id")) ?? {}, "full_name")} · {value(invoice, "description")}</span><strong>{money(outstandingBalance(invoice))}</strong>
                       </div>
                     ))}</div>
-                  </Panel>
+                  </Panel>}
                 </div>
                 <div className="grid gap-6 xl:grid-cols-2">
-                  <Panel title="School notifications">
+                  {adminSectionVisible("schools", "dashboard") && <Panel title="School notifications">
                     <form onSubmit={(event) => void submitInsert(event, "school_notifications", (form) => ({
                       school_id: profile.school_id ?? String(form.get("school_id") ?? ""),
                       title: String(form.get("title") ?? "").trim(),
@@ -1519,8 +1803,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                         </form>
                       </details>
                     ))}</div>
-                  </Panel>
-                  <Panel title="Record an expense">
+                  </Panel>}
+                  {adminSectionVisible("schools", "fee-payments") && <Panel title="Record an expense">
                     <form onSubmit={(event) => void submitInsert(event, "expenses", (form) => ({
                       school_id: profile.role === "wing_admin" || profile.role === "commerce_admin" ? null : profile.school_id ?? String(form.get("school_id") ?? ""),
                       wing_id: profile.role === "wing_admin" || profile.role === "commerce_admin" ? profile.wing_id : null,
@@ -1544,9 +1828,9 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                         <span>{value(expense, "description")} · {textDate(value(expense, "expense_date"))}</span><strong>{money(expense.amount)}</strong>
                       </div>
                     ))}</div>
-                  </Panel>
+                  </Panel>}
                 </div>
-                <Panel title="Upload private student documents" description="PDF files are stored in the private student-files bucket and signed for download.">
+                {adminSectionVisible("schools", "students") && <Panel title="Upload private student documents" description="PDF files are stored in the private student-files bucket and signed for download.">
                   <form onSubmit={uploadDocument} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                     <FormSelect label="Student" name="student_id" options={data.students.map((student) => ({ value: value(student, "id"), label: `${value(student, "student_code")} · ${value(student, "full_name")}` }))} />
                     <FormSelect label="Document type" name="document_type" options={["admit_card", "marksheet", "other"].map((item) => ({ value: item, label: item.replace("_", " ") }))} />
@@ -1554,14 +1838,14 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     <label className="block text-sm font-semibold text-ink">PDF<input name="file" type="file" accept="application/pdf" required className="mt-2 w-full text-sm" /></label>
                     <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Upload PDF</button>
                   </form>
-                </Panel>
+                </Panel>}
                   </>
                 )}
               </>
             )}
 
-            {isSuperadmin && superadminSection === "students" && (
-              <Panel title="Student records" description="Search and review student records within the selected school scope.">
+            {((isSuperadmin && superadminSection === "students") || (isSchoolAdmin && schoolAdminSection === "students")) && (
+              <Panel title="Student records" description={isSchoolAdmin ? "Search and review current students at your assigned school." : "Search and review student records within the selected school scope."}>
                 <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
                   <label className="min-w-[220px] flex-1 text-sm font-semibold text-ink">
                     Search students
@@ -1742,7 +2026,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <FormSelect label="Wing" name="wing_id" required={false} options={data.wings.map((wing) => ({ value: value(wing, "id"), label: value(wing, "name") }))} />
                       <FormInput label="Class (optional)" name="class_name" required={false} />
                       <FormInput label="Fee name" name="fee_name" />
-                      <FormSelect label="Fee type" name="fee_type" options={["admission", "monthly", "yearly", "other"].map((item) => ({ value: item, label: item }))} />
+                      <FormSelect label="Fee type" name="fee_type" options={["admission", "monthly", "yearly", "exam", "other"].map((item) => ({ value: item, label: item }))} />
                       <FormInput label="Amount (₹)" name="amount" type="number" min="0" />
                       <FormInput label="Academic year" name="academic_year" placeholder="2026-27" />
                       <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Add fee structure</button>
@@ -1776,7 +2060,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                         }))} className="mt-3 grid gap-2 sm:grid-cols-2">
                           <FormInput label="Fee name" name="fee_name" defaultValue={value(fee, "fee_name")} />
                           <FormInput label="Academic year" name="academic_year" defaultValue={value(fee, "academic_year")} />
-                          <FormSelect label="Fee type" name="fee_type" defaultValue={value(fee, "fee_type")} options={["admission", "monthly", "yearly", "other"].map((item) => ({ value: item, label: item }))} />
+                          <FormSelect label="Fee type" name="fee_type" defaultValue={value(fee, "fee_type")} options={["admission", "monthly", "yearly", "exam", "other"].map((item) => ({ value: item, label: item }))} />
                           <FormInput label="Amount (₹)" name="amount" type="number" min="0" defaultValue={value(fee, "amount")} />
                           <label className="flex items-center gap-2 text-xs font-semibold"><input name="active" type="checkbox" defaultChecked={value(fee, "active") === "true"} /> Active fee</label>
                           <div className="flex gap-2">

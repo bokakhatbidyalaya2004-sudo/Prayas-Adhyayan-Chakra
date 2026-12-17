@@ -11,22 +11,24 @@ export async function POST(request: NextRequest) {
   const service = createSupabaseServiceClient();
   if (!service) return NextResponse.json({ error: "Account provisioning is not configured." }, { status: 503 });
 
-  let body: { fullName?: string; phone?: string; email?: string; password?: string; designation?: string; schoolId?: string; salary?: number };
+  let body: {
+    employmentType?: "teacher" | "staff";
+    fullName?: string;
+    phone?: string;
+    email?: string;
+    password?: string;
+    designation?: string;
+    schoolId?: string;
+    salary?: number;
+  };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
   const schoolId = actor.role === "school_admin" ? actor.school_id : body.schoolId;
-  if (
-    !schoolId ||
-    !body.fullName?.trim() ||
-    !body.phone?.trim() ||
-    !body.password ||
-    body.password.length < 10 ||
-    !body.designation?.trim()
-  ) {
-    return NextResponse.json({ error: "Enter the teacher's name, phone, school, designation, and a password of at least 10 characters." }, { status: 400 });
+  if (!schoolId || !body.fullName?.trim() || !body.phone?.trim() || !body.designation?.trim()) {
+    return NextResponse.json({ error: "Enter the person's name, phone, school, and designation." }, { status: 400 });
   }
   if (actor.role === "school_admin" && schoolId !== actor.school_id) {
     return NextResponse.json({ error: "You cannot add a teacher to another school." }, { status: 403 });
@@ -38,6 +40,48 @@ export async function POST(request: NextRequest) {
     .maybeSingle();
   if (schoolError) return NextResponse.json({ error: schoolError.message }, { status: 500 });
   if (!school) return NextResponse.json({ error: "Choose a valid school." }, { status: 400 });
+
+  if (body.employmentType === "staff") {
+    const salary = Number(body.salary ?? 0);
+    if (!Number.isFinite(salary) || salary < 0) {
+      return NextResponse.json({ error: "Salary must be zero or a positive amount." }, { status: 400 });
+    }
+    const { data: staff, error: staffError } = await service
+      .from("staff")
+      .insert({
+        school_id: schoolId,
+        full_name: body.fullName.trim(),
+        phone: body.phone.trim(),
+        email: body.email?.trim() || null,
+        designation: body.designation.trim(),
+        employment_type: "staff",
+        approval_status: "approved",
+        active: true,
+      })
+      .select("id")
+      .single();
+    if (staffError || !staff) {
+      return NextResponse.json({ error: staffError?.message ?? "Staff record could not be created." }, { status: 409 });
+    }
+    const { error: compensationError } = await service.from("staff_compensation").insert({
+      staff_id: staff.id,
+      monthly_salary: salary,
+      created_by: actor.id,
+    });
+    if (compensationError) {
+      const { error: cleanupError } = await service.from("staff").delete().eq("id", staff.id);
+      return NextResponse.json({
+        error: cleanupError
+          ? `${compensationError.message} Staff record cleanup failed; contact support.`
+          : compensationError.message,
+      }, { status: 500 });
+    }
+    return NextResponse.json({ staffId: staff.id, message: "Staff member added to the assigned school." }, { status: 201 });
+  }
+
+  if (!body.password || body.password.length < 10) {
+    return NextResponse.json({ error: "Teacher password must be at least 10 characters." }, { status: 400 });
+  }
 
   const { data: authData, error: authError } = await service.auth.admin.createUser({
     phone: body.phone.trim(),

@@ -21,8 +21,9 @@ The site uses Next.js, TypeScript, Tailwind CSS, and Supabase. It is designed to
 4. Open `supabase/schema.sql` in VS Code, copy all of it, paste it into the SQL Editor, and click **Run**.
 5. Create another SQL Editor query. Open `supabase/portal_migration.sql`, copy all of it, paste it into the query, and click **Run**. This adds the school, student, staff, fees, attendance, timetable, payments, and portal permissions.
 6. Create one more SQL Editor query. Open `supabase/admissions_migration.sql`, copy all of it, paste it into the query, and click **Run**. This adds the conditional application fields, private document storage, and manual admission-payment review.
-7. In Supabase, open **Project Settings → API Keys** (or **Project Settings → API** on the older screen). Copy the **Project URL**, a **publishable/anon key**, and a **secret/service_role key**. Keep the secret/service-role key private.
-8. Paste the values into `.env.local`:
+7. If the project already has the portal and admissions migrations, open `supabase/school_admin_fee_types.sql` in a new SQL Editor query and click **Run**. It enables exam fees and typed student invoices for the School Admin payment workflow. Fresh installs already receive these changes from `portal_migration.sql`.
+8. In Supabase, open **Project Settings → API Keys** (or **Project Settings → API** on the older screen). Copy the **Project URL**, a **publishable/anon key**, and a **secret/service_role key**. Keep the secret/service-role key private.
+9. Paste the values into `.env.local`:
 
    ```text
    NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
@@ -66,7 +67,7 @@ For other school profiles, use the school slugs `mohuramukh-jatiya-bidyalay` and
 
 ## 4. Use the role portals
 
-1. A student or guardian submits the application at `/apply`. Class XI applicants select Arts, Science, or Commerce and complete the matching subjects and Class X results. Required documents are uploaded to private storage. A school admin reviews the application and documents, then approves it with a class, section, roll number, and student ID.
+1. A student or guardian submits the application at `/apply`. New admission choices are Ankur, Sopan, Kuhi, I through IX (excluding X), XI-SCIENCE, XI-COMMERCE, and XI-ARTS. Class XI stream choices collect the matching subjects and Class X results. The server rejects any class outside this list. Required documents are uploaded to private storage. A school admin reviews the application and documents, then approves it with a class, section, roll number, and student ID.
 2. When an admission fee is configured for the selected school and class, the application accepts GPay, Paytm, PhonePe, or Cash for manual review. Cash and UPI claims remain pending until an administrator confirms them. If no fee is configured, the application can still be submitted without payment.
 3. The student opens `/login`, chooses **Student**, enters the student ID or registered phone, and uses their date of birth for the first sign-in. They must immediately set a new password. Later sign-ins use that password.
 4. A school admin adds a teacher from the staff section. The teacher account remains inactive until a superadmin approves it. After approval, the teacher signs in using the configured phone number or email and password.

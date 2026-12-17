@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { ArrowLeft, FileText } from "lucide-react";
+import { getAdmissionStream, NEW_ADMISSION_CLASSES } from "@/lib/admissions";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 
 type School = { id: string; name: string };
@@ -10,7 +11,6 @@ type AdmissionFee = { id: string; name: string; amount: number; academicYear: st
 type SignedUpload = { documentType: string; storagePath: string; token: string; mimeType: string };
 type LocalUpload = { documentType: string; file: File };
 
-const admissionClasses = ["Ankur", "Sopan", "Kuhi", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
 const artsSubjects = [
   "Political Science", "Economics", "History", "Geography", "Education", "Logic & Philosophy",
   "Sociology", "Computer Science", "Mathematics", "Statistics", "Advance Assamese", "Fine Arts",
@@ -95,7 +95,6 @@ export default function ApplyPage() {
   const [schools, setSchools] = useState<School[]>([]);
   const [schoolId, setSchoolId] = useState("");
   const [selectedClass, setSelectedClass] = useState("");
-  const [stream, setStream] = useState("");
   const [selectedArts, setSelectedArts] = useState<string[]>([]);
   const [selectedCommerce, setSelectedCommerce] = useState<string[]>([]);
   const [scienceOptional, setScienceOptional] = useState("");
@@ -123,8 +122,9 @@ export default function ApplyPage() {
     return () => { active = false; };
   }, [supabase]);
 
-  const feeClass = selectedClass === "XI" && stream ? `XI-${stream.toUpperCase()}` : selectedClass;
-  const feeSelectionReady = selectedClass !== "XI" || Boolean(stream);
+  const stream = getAdmissionStream(selectedClass);
+  const feeClass = selectedClass;
+  const feeSelectionReady = Boolean(selectedClass);
   useEffect(() => {
     if (!schoolId || !feeClass || !feeSelectionReady) {
       setFee(null);
@@ -173,19 +173,15 @@ export default function ApplyPage() {
       setMessage("No active schools are available. Contact the PACB administrator.");
       return;
     }
-    if (selectedClass === "XI" && !stream) {
-      setMessage("Choose an admission stream for Class XI.");
-      return;
-    }
-    if (selectedClass === "XI" && stream === "Arts" && selectedArts.length !== 4) {
+    if (stream === "ARTS" && selectedArts.length !== 4) {
       setMessage("Choose exactly four Arts subjects.");
       return;
     }
-    if (selectedClass === "XI" && stream === "Commerce" && selectedCommerce.length !== 2) {
+    if (stream === "COMMERCE" && selectedCommerce.length !== 2) {
       setMessage("Choose exactly two optional Commerce subjects.");
       return;
     }
-    if (selectedClass === "XI" && stream === "Science" && (!scienceLanguage || !scienceOptional)) {
+    if (stream === "SCIENCE" && (!scienceLanguage || !scienceOptional)) {
       setMessage("Choose the Science language and one optional subject.");
       return;
     }
@@ -196,7 +192,7 @@ export default function ApplyPage() {
 
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    const requiredDocumentTypes = selectedClass === "XI"
+    const requiredDocumentTypes = stream
       ? ["birth_certificate", "aadhaar_card", "photograph", "class_x_marksheet", "class_x_pass_certificate"]
       : ["birth_certificate", "aadhaar_card", "photograph"];
     const localUploads: LocalUpload[] = [];
@@ -244,7 +240,7 @@ export default function ApplyPage() {
         body: JSON.stringify({
           action: "prepare",
           requestedClass: selectedClass,
-          requestedStream: selectedClass === "XI" ? stream.toUpperCase() : "",
+          requestedStream: stream ?? "",
           paymentMethod,
           uploads: localUploads.map(({ documentType, file }) => ({
             documentType,
@@ -280,7 +276,7 @@ export default function ApplyPage() {
       }
 
       const field = (name: string) => String(form.get(name) ?? "");
-      const classX = selectedClass === "XI" ? {
+      const classX = stream ? {
         institute: field("class_x_institute"),
         examination: field("class_x_examination"),
         board: field("class_x_board"),
@@ -296,11 +292,11 @@ export default function ApplyPage() {
           elective: field("class_x_elective_marks"),
         },
       } : {};
-      const streamSubjects = stream === "Arts"
+      const streamSubjects = stream === "ARTS"
         ? selectedArts
-        : stream === "Commerce"
+        : stream === "COMMERCE"
           ? selectedCommerce
-          : stream === "Science"
+          : stream === "SCIENCE"
             ? ["Physics", "Chemistry", "Mathematics", scienceLanguage, scienceOptional]
             : [];
       submissionStarted = true;
@@ -324,7 +320,7 @@ export default function ApplyPage() {
           address: field("address"),
           pinCode: field("pin_code"),
           requestedClass: selectedClass,
-          requestedStream: selectedClass === "XI" ? stream.toUpperCase() : "",
+          requestedStream: stream ?? "",
           fatherGuardianIncome: field("father_guardian_income"),
           motherGuardianIncome: field("mother_guardian_income"),
           transportRequired: form.has("transport_required"),
@@ -426,29 +422,20 @@ export default function ApplyPage() {
               <SelectField
                 label="Admission class"
                 name="class_choice"
-                options={admissionClasses}
+                options={[...NEW_ADMISSION_CLASSES]}
                 value={selectedClass}
                 onChange={(value) => {
                   setSelectedClass(value);
-                  setStream("");
+                  setSelectedArts([]);
+                  setSelectedCommerce([]);
+                  setScienceLanguage("");
+                  setScienceOptional("");
                   setPaymentMethod("");
                 }}
               />
-              {selectedClass === "XI" && (
-                <SelectField
-                  label="Class XI stream"
-                  name="stream_choice"
-                  options={["Arts", "Science", "Commerce"]}
-                  value={stream}
-                  onChange={(value) => {
-                    setStream(value);
-                    setPaymentMethod("");
-                  }}
-                />
-              )}
-              {selectedClass === "XI" && stream && (
+              {stream && (
                 <>
-                  <SectionTitle>Class X details</SectionTitle>
+                  <SectionTitle>{`Class X details · ${stream[0]}${stream.slice(1).toLowerCase()} stream`}</SectionTitle>
                   <TextField label="Educational institute where you studied last" name="class_x_institute" maxLength={180} />
                   <TextField label="Examination name" name="class_x_examination" maxLength={120} />
                   <TextField label="Board" name="class_x_board" maxLength={120} />
@@ -461,7 +448,7 @@ export default function ApplyPage() {
                   <TextField label="Marks of Social Science" name="class_x_social_science" type="number" min={0} max={100} />
                   <TextField label="Elective subject name" name="class_x_elective_name" maxLength={120} />
                   <TextField label="Marks of elective subject" name="class_x_elective_marks" type="number" min={0} max={100} />
-                  {stream === "Arts" && (
+                  {stream === "ARTS" && (
                     <fieldset className="rounded-2xl border border-ink/10 p-4 sm:col-span-2">
                       <legend className="px-2 text-sm font-bold text-ink">Arts subjects — choose exactly four ({selectedArts.length}/4)</legend>
                       <div className="grid gap-3 sm:grid-cols-2">
@@ -482,7 +469,7 @@ export default function ApplyPage() {
                       </div>
                     </fieldset>
                   )}
-                  {stream === "Science" && (
+                  {stream === "SCIENCE" && (
                     <>
                       <SelectField label="Choose one language" name="science_language" options={["MIL", "Alternate English"]} value={scienceLanguage} onChange={setScienceLanguage} />
                       <SelectField label="Choose one optional subject" name="science_optional" options={["Biology", "Computer Science"]} value={scienceOptional} onChange={setScienceOptional} />
@@ -491,7 +478,7 @@ export default function ApplyPage() {
                       </p>
                     </>
                   )}
-                  {stream === "Commerce" && (
+                  {stream === "COMMERCE" && (
                     <>
                       <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink sm:col-span-2">
                         Accountancy and Business Studies are compulsory. Choose exactly two optional subjects ({selectedCommerce.length}/2).
@@ -523,7 +510,7 @@ export default function ApplyPage() {
               {selectedClass && (
                 <>
                   <SectionTitle>Upload documents</SectionTitle>
-                  {selectedClass === "XI" ? (
+                  {stream ? (
                     <>
                       <TextField label="Class X annual examination marksheet" name="class_x_marksheet" type="file" accept=".pdf,image/jpeg,image/png" />
                       <TextField label="Class X pass certificate" name="class_x_pass_certificate" type="file" accept=".pdf,image/jpeg,image/png" />
