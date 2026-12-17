@@ -103,3 +103,4 @@ The form accepts publicly accessible `http`/`https` media URLs. Uploading files 
 9. To use a custom domain, open the Vercel project **Settings → Domains**, add the domain, and follow the DNS instructions Vercel displays. Add the custom domain to Supabase's allowed redirect URLs too.
 
 Every push to the connected GitHub branch triggers a new Vercel deployment. If environment variables change, redeploy from **Deployments** so the new values take effect.
+# Prayas-Adhyayan-Chakra
