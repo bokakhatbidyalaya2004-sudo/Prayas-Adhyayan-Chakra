@@ -66,7 +66,7 @@ For other school profiles, use the school slugs `mohuramukh-jatiya-bidyalay` and
 
 ## 4. Use the role portals
 
-1. A student or guardian submits the application at `/apply`. Class XI applicants select Arts, Science, or Commerce and complete the matching subjects and Class X results. Required documents are uploaded to private storage. A school admin reviews the application and documents, then approves it with a class, section, roll number, and student ID.
+1. A student or guardian submits the application at `/apply`. New admission choices are Ankur, Sopan, Kuhi, I through IX (excluding X), XI-SCIENCE, XI-COMMERCE, and XI-ARTS. Class XI stream choices collect the matching subjects and Class X results. The server rejects any class outside this list. Required documents are uploaded to private storage. A school admin reviews the application and documents, then approves it with a class, section, roll number, and student ID.
 2. When an admission fee is configured for the selected school and class, the application accepts GPay, Paytm, PhonePe, or Cash for manual review. Cash and UPI claims remain pending until an administrator confirms them. If no fee is configured, the application can still be submitted without payment.
 3. The student opens `/login`, chooses **Student**, enters the student ID or registered phone, and uses their date of birth for the first sign-in. They must immediately set a new password. Later sign-ins use that password.
 4. A school admin adds a teacher from the staff section. The teacher account remains inactive until a superadmin approves it. After approval, the teacher signs in using the configured phone number or email and password.

@@ -1,9 +1,8 @@
 import { createCipheriv, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { getAdmissionStream, isNewAdmissionClass } from "@/lib/admissions";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
-const BASE_CLASSES = ["Ankur", "Sopan", "Kuhi", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
-const STREAMS = ["ARTS", "SCIENCE", "COMMERCE"];
 const GENDERS = ["Male", "Female", "Other", "Prefer not to say"];
 const CASTES = ["General", "SC", "ST", "OBC", "MOBC", "Other", "Prefer not to say"];
 const ARTS_SUBJECTS = [
@@ -89,7 +88,7 @@ async function findAdmissionFee(
 }
 
 function expectedDocuments(className: string): string[] {
-  return className === "XI"
+  return getAdmissionStream(className)
     ? ["birth_certificate", "aadhaar_card", "photograph", "class_x_marksheet", "class_x_pass_certificate"]
     : ["birth_certificate", "aadhaar_card", "photograph"];
 }
@@ -196,10 +195,11 @@ async function prepareUploads(
   if (rateLimitError) return rateLimitError;
   const className = stringValue(body, "requestedClass", 20);
   const stream = stringValue(body, "requestedStream", 10).toUpperCase();
-  if (className !== "XI" && !BASE_CLASSES.includes(className)) {
+  const admissionStream = getAdmissionStream(className);
+  if (!isNewAdmissionClass(className)) {
     return NextResponse.json({ error: "Choose a valid admission class before uploading documents." }, { status: 400 });
   }
-  if (className === "XI" ? !STREAMS.includes(stream) : Boolean(stream)) {
+  if (admissionStream ? stream !== admissionStream : Boolean(stream)) {
     return NextResponse.json({ error: "Choose a valid admission stream." }, { status: 400 });
   }
   const required = expectedDocuments(className);
@@ -273,7 +273,7 @@ async function prepareUploads(
 export async function GET(request: NextRequest) {
   const schoolId = request.nextUrl.searchParams.get("school_id") ?? "";
   const className = request.nextUrl.searchParams.get("class_name") ?? "";
-  if (!schoolId || !className || className.length > 30) {
+  if (!schoolId || !isNewAdmissionClass(className) || className.length > 30) {
     return NextResponse.json({ error: "Select a school and admission class." }, { status: 400 });
   }
   const service = createSupabaseServiceClient();
@@ -375,14 +375,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Confirm the application information consent before submitting." }, { status: 400 });
   }
 
-  let requestedStream: string | null = null;
-  if (requestedClass === "XI") {
-    if (!STREAMS.includes(stream)) return NextResponse.json({ error: "Choose an XI stream." }, { status: 400 });
-    requestedStream = stream;
-  } else if (!BASE_CLASSES.includes(requestedClass) || stream) {
+  const requestedStream = getAdmissionStream(requestedClass);
+  if (!isNewAdmissionClass(requestedClass) || (requestedStream ? stream !== requestedStream : Boolean(stream))) {
     return NextResponse.json({ error: "Choose a valid admission class." }, { status: 400 });
   }
-  const storedClass = requestedStream ? `XI-${requestedStream}` : requestedClass;
+  const storedClass = requestedClass;
   const requiredTypes = expectedDocuments(requestedClass);
   const uploadTypes = uploads.map((upload) => upload.documentType);
   const expectedTypes = [...requiredTypes, ...(uploadTypes.includes("payment_proof") ? ["payment_proof"] : [])];
