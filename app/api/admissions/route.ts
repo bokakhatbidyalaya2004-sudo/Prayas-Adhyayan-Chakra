@@ -479,11 +479,11 @@ export async function POST(request: NextRequest) {
   const paymentMethod = stringValue(body, "paymentMethod", 20).toLowerCase();
   const referenceNumber = stringValue(body, "referenceNumber", 100);
   if (fee && Number(fee.amount) > 0) {
-    if (!["gpay", "paytm", "phonepe", "cash"].includes(paymentMethod)) {
-      return NextResponse.json({ error: "Select a payment method for the configured admission fee." }, { status: 400 });
+    if (paymentMethod === "razorpay") {
+      return NextResponse.json({ error: "Razorpay checkout is not available yet. Choose cash or try again later." }, { status: 503 });
     }
-    if (paymentMethod !== "cash" && !referenceNumber) {
-      return NextResponse.json({ error: "Enter the UPI transaction reference number." }, { status: 400 });
+    if (paymentMethod !== "cash") {
+      return NextResponse.json({ error: "Select a payment method for the configured admission fee." }, { status: 400 });
     }
   } else if (paymentMethod || referenceNumber || uploadTypes.includes("payment_proof")) {
     return NextResponse.json({ error: "Payment details are unavailable because no admission fee is configured for this class." }, { status: 400 });

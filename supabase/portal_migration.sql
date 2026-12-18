@@ -761,6 +761,7 @@ alter table public.wing_enrollments enable row level security;
 alter table public.student_login_attempts enable row level security;
 
 grant select on public.schools, public.wings to anon, authenticated;
+grant select on public.schools to service_role;
 grant select on public.class_sections, public.staff, public.staff_compensation, public.subjects, public.timetable_slots,
   public.attendance, public.fee_structures, public.fee_breakdowns, public.student_invoices,
   public.payments, public.expenses, public.school_notifications, public.student_documents,
@@ -768,9 +769,11 @@ grant select on public.class_sections, public.staff, public.staff_compensation, 
 grant insert, update, delete on public.class_sections, public.subjects, public.timetable_slots,
   public.attendance, public.fee_structures, public.fee_breakdowns, public.student_invoices,
   public.payments, public.expenses, public.school_notifications, public.ecommerce_orders to authenticated;
+grant insert, update, delete on public.staff to authenticated;
 grant insert, update, delete on public.wing_enrollments to authenticated;
 revoke update, delete on public.payments from authenticated;
 grant insert, update on public.staff_compensation to authenticated;
+grant all on public.profiles, public.schools, public.staff, public.staff_compensation to service_role;
 grant insert on public.admissions to anon, authenticated;
 grant select on public.admissions to authenticated;
 grant update on public.admissions to authenticated;

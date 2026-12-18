@@ -7,7 +7,6 @@ import { useState } from "react";
 
 const navigation = [
   ["Home", "#home"],
-  ["News", "#news"],
   ["Schools", "#schools"],
   ["Wings", "#wings"],
   ["E-commerce", "#initiatives"],

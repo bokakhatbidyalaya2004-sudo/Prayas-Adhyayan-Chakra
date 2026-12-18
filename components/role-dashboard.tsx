@@ -1,10 +1,12 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   Banknote,
+  Bell,
   Building2,
   BookOpen,
   CalendarDays,
@@ -13,6 +15,7 @@ import {
   ClipboardList,
   ClipboardCheck,
   Download,
+  Filter,
   GraduationCap,
   LayoutDashboard,
   Landmark,
@@ -21,11 +24,13 @@ import {
   Newspaper,
   ShieldCheck,
   Trash2,
+  Trophy,
   Users,
   WalletCards,
   X,
 } from "lucide-react";
 import { matchesAdmissionClass } from "@/lib/admissions";
+import NewsAdministration from "@/components/news-administration";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 
 type Row = Record<string, unknown>;
@@ -93,7 +98,63 @@ const SCHOOL_CLASS_OPTIONS = [
   "Ankur", "Sopan", "Kuhi", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
   "XI-SCIENCE", "XI-COMMERCE", "XI-ARTS", "XII-SCIENCE", "XII-COMMERCE", "XII-ARTS",
 ];
+const SCHOOL_FEE_CLASS_OPTIONS = SCHOOL_CLASS_OPTIONS.slice(0, 13);
+const SENIOR_SCHOOL_FEE_CLASS_OPTIONS = [
+  "XI-SCIENCE", "XI-ARTS", "XI-COMMERCE",
+  "XII-SCIENCE", "XII-ARTS", "XII-COMMERCE",
+];
+const SANGEET_CLASS_OPTIONS = [
+  "PP-I", "PP-II", "Prathama", "Madhyama Part-1", "Madhyama Part-2", "Visharad Part-1", "Visharad Part-2",
+];
+const KABYA_KANON_CLASS_OPTIONS = [
+  "PP-1", "PP-2", "PP-3", "Primary", "1st Year", "2nd Year", "3rd Year", "4th Year", "5th Year", "6th Year", "7th Year",
+];
+const CHITRAKALA_CLASS_OPTIONS = [
+  "MOTIVATION-I", "MOTIVATION-II", "MOTIVATION-III",
+  "PP-I", "PP-II", "PP-III",
+  "DIPLOMA-1st YEAR", "DIPLOMA-2nd YEAR", "DIPLOMA-3rd YEAR", "DIPLOMA-4th YEAR", "DIPLOMA-5th YEAR",
+  "CONDENCE-1st YEAR", "CONDENCE-2nd YEAR",
+];
+const COMPUTER_EDUCATION_COURSE_OPTIONS = [
+  "WEB DEVELOPMENT",
+  "DATA SCIENCE",
+  "ARTIFICIAL INTELLIGENCE (AI)",
+  "MACHINE LEARNING",
+  "APP DEVELOPMENT",
+  "GAME DEVELOPMENT",
+];
+const SANGEET_INSTRUMENT_OPTIONS = ["Tabla", "Vocal", "Violin", "Sattriya"];
+const SANGEET_FEE_COLUMNS = [
+  { value: "admission", label: "Admission fee" },
+  { value: "monthly", label: "Monthly fee" },
+];
 const SCHOOL_SECTION_OPTIONS = ["A", "B", "C", "D", "E"];
+const SCHOOL_FEE_COLUMNS = [
+  { value: "monthly", label: "Monthly fee" },
+  { value: "admission", label: "Admission fee" },
+  { value: "yearly", label: "Yearly fee" },
+  { value: "exam", label: "Exam fee" },
+];
+const SENIOR_INSTALLMENT_COLUMNS = [
+  { value: "installment-1", label: "Installment 1" },
+  { value: "installment-2", label: "Installment 2" },
+  { value: "installment-3", label: "Installment 3" },
+];
+
+function schoolFeeClassLabel(className: string): string {
+  const [grade, stream] = className.split("-");
+  return stream ? `${grade} ${stream[0]}${stream.slice(1).toLowerCase()}` : className;
+}
+
+function sangeetFeeKey(className: string, instrument: string, feeType: string): string {
+  return `${className}|${instrument}|${feeType}`;
+}
+
+function currentAcademicYear(): string {
+  const now = new Date();
+  const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  return `${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
+}
 const SCHOOL_ADMIN_SECTION_TITLES: Record<string, string> = {
   dashboard: "Dashboard",
   applications: "Applications",
@@ -103,6 +164,9 @@ const SCHOOL_ADMIN_SECTION_TITLES: Record<string, string> = {
   classes: "Classes",
   subjects: "Subjects",
   timetable: "Time Table",
+  notifications: "Notification",
+  rankers: "Rankers",
+  news: "News",
 };
 
 function value(row: Row, key: string): string {
@@ -251,9 +315,19 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const [schoolAdminSection, setSchoolAdminSection] = useState("dashboard");
   const [adminTimetableSection, setAdminTimetableSection] = useState("");
   const [summaryPeriod, setSummaryPeriod] = useState<"day" | "week" | "month" | "year">("month");
-  const [studentSearch, setStudentSearch] = useState("");
-  const [studentSort, setStudentSort] = useState<"name" | "school" | "class">("name");
-  const [studentPage, setStudentPage] = useState(0);
+  const [feeSetupTarget, setFeeSetupTarget] = useState("all-schools");
+  const [sharedSchoolFees, setSharedSchoolFees] = useState<Record<string, Record<string, string>>>({});
+  const [sharedSeniorSchoolFees, setSharedSeniorSchoolFees] = useState<Record<string, Record<string, string>>>({});
+  const [sangeetFees, setSangeetFees] = useState<Record<string, string>>({});
+  const [kabyaKanonFees, setKabyaKanonFees] = useState<Record<string, string>>({});
+  const [chitrakalaFees, setChitrakalaFees] = useState<Record<string, Record<string, string>>>({});
+  const [computerEducationFees, setComputerEducationFees] = useState<Record<string, Record<string, string>>>({});
+  const [studentColumnFilters, setStudentColumnFilters] = useState<Record<string, string>>({});
+  const [openStudentColumnFilters, setOpenStudentColumnFilters] = useState<Record<string, boolean>>({});
+  const [applicationNameFilter, setApplicationNameFilter] = useState("");
+  const [applicationClassFilter, setApplicationClassFilter] = useState("");
+  const [showApplicationNameFilter, setShowApplicationNameFilter] = useState(false);
+  const [showApplicationClassFilter, setShowApplicationClassFilter] = useState(false);
   const [wingStudentOptions, setWingStudentOptions] = useState<Row[]>([]);
 
   const data = useMemo(() => {
@@ -303,14 +377,30 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     setLoading(true);
     setSummary(null);
 
+    const fetchAllPages = async (
+      queryForPage: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>,
+    ) => {
+      const pageSize = 500;
+      const rows: unknown[] = [];
+      for (let from = 0; ; from += pageSize) {
+        const { data: page, error } = await queryForPage(from, from + pageSize - 1);
+        if (error) return { data: null, error };
+        const fetchedRows = page ?? [];
+        rows.push(...fetchedRows);
+        if (fetchedRows.length < pageSize) return { data: rows, error: null };
+      }
+    };
+
     const requests: Array<[keyof DashboardData, PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>]> = [
-      ["schools", supabase.from("schools").select("id, name").eq("active", true).order("name")],
+      ["schools", profile.role === "school_admin"
+        ? Promise.resolve({ data: [], error: null })
+        : supabase.from("schools").select("id, name").eq("active", true).order("name")],
       ["wings", supabase.from("wings").select("id, name, kind").eq("active", true).order("name")],
       ["sections", supabase.from("class_sections").select("id, school_id, class_name, section_name, active").order("class_name").limit(300)],
-      ["students", supabase.from("students").select("id, user_id, student_code, full_name, phone, guardian_name, guardian_phone, school_id, class_section_id, roll_number, admission_year, status, created_at").order("full_name").limit(500)],
+      ["students", fetchAllPages((from, to) => supabase.from("students").select("id, user_id, student_code, full_name, phone, guardian_name, guardian_phone, school_id, class_section_id, roll_number, admission_year, status, created_at").order("full_name").order("id").range(from, to))],
       ["staff", supabase.from("staff").select("id, user_id, school_id, wing_id, full_name, phone, email, designation, employment_type, approval_status, active").order("full_name").limit(500)],
       ["compensation", supabase.from("staff_compensation").select("staff_id, monthly_salary, effective_from").order("effective_from", { ascending: false }).limit(500)],
-      ["admissions", supabase.from("admissions").select("id, school_id, applicant_name, date_of_birth, phone, guardian_name, guardian_phone, requested_class, requested_stream, father_name, mother_name, gender, aadhaar_last4, caste_category, email, address, pin_code, father_guardian_income, mother_guardian_income, transport_required, hostel_required, class_x_details, stream_subjects, status, created_at").order("created_at", { ascending: false }).limit(500)],
+      ["admissions", fetchAllPages((from, to) => supabase.from("admissions").select("id, school_id, applicant_name, date_of_birth, phone, guardian_name, guardian_phone, requested_class, requested_stream, father_name, mother_name, gender, aadhaar_last4, caste_category, email, address, pin_code, father_guardian_income, mother_guardian_income, transport_required, hostel_required, class_x_details, stream_subjects, status, created_at").order("created_at", { ascending: false }).order("id").range(from, to))],
       ["admissionDocuments", supabase.from("admission_documents").select("id, admission_id, document_type, storage_path, created_at").order("created_at", { ascending: false }).limit(1000)],
       ["admissionPayments", supabase.from("admission_payments").select("id, admission_id, school_id, amount, method, reference_number, proof_path, status, created_at").order("created_at", { ascending: false }).limit(500)],
       ["payments", supabase.from("payments").select("id, student_id, invoice_id, school_id, amount, payment_type, method, reference_number, status, payment_date, submitted_by, created_at").order("created_at", { ascending: false }).limit(500)],
@@ -320,8 +410,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       ["expenses", supabase.from("expenses").select("id, school_id, wing_id, description, category, amount, method, expense_date, created_at").order("expense_date", { ascending: false }).limit(500)],
       ["notifications", supabase.from("school_notifications").select("id, school_id, title, body, audience, published, created_at").order("created_at", { ascending: false }).limit(100)],
       ["documents", supabase.from("student_documents").select("id, student_id, document_type, title, storage_path, created_at").order("created_at", { ascending: false }).limit(200)],
-      ["feeStructures", supabase.from("fee_structures").select("id, school_id, wing_id, class_name, fee_name, fee_type, amount, academic_year, active").order("academic_year", { ascending: false }).limit(300)],
-      ["feeBreakdowns", supabase.from("fee_breakdowns").select("id, fee_structure_id, label, amount, due_month, due_day").order("due_month").limit(500)],
+      ["feeStructures", fetchAllPages((from, to) => supabase.from("fee_structures").select("id, school_id, wing_id, class_name, fee_name, fee_type, amount, academic_year, active").order("academic_year", { ascending: false }).order("id").range(from, to))],
+      ["feeBreakdowns", fetchAllPages((from, to) => supabase.from("fee_breakdowns").select("id, fee_structure_id, label, amount, due_month, due_day").order("due_month").order("id").range(from, to))],
       ["orders", supabase.from("ecommerce_orders").select("id, wing_id, customer_id, order_number, total_amount, payment_status, order_status, created_at").order("created_at", { ascending: false }).limit(500)],
       ["wingEnrollments", supabase.from("wing_enrollments").select("id, wing_id, student_id, status").limit(1000)],
       ["attendance", supabase.from("attendance").select("id, school_id, student_id, timetable_slot_id, attendance_date, status, marked_by").order("attendance_date", { ascending: false }).limit(500)],
@@ -386,6 +476,123 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   }, [refresh]);
 
   useEffect(() => {
+    const targetSchoolIds = feeSetupTarget === "all-schools"
+      ? allData.schools.map((school) => value(school, "id")).filter(Boolean)
+      : feeSetupTarget.startsWith("school:")
+        ? [feeSetupTarget.slice("school:".length)]
+        : [];
+    const targetSchoolFees = allData.feeStructures.filter((fee) =>
+      targetSchoolIds.includes(value(fee, "school_id")),
+    );
+    const nextFees: Record<string, Record<string, string>> = {};
+    for (const className of SCHOOL_FEE_CLASS_OPTIONS) {
+      nextFees[className] = {};
+      for (const feeColumn of SCHOOL_FEE_COLUMNS) {
+        const existingFee = targetSchoolFees.find((fee) =>
+          value(fee, "class_name") === className
+          && value(fee, "fee_type") === feeColumn.value
+          && value(fee, "active") === "true",
+        );
+        nextFees[className][feeColumn.value] = existingFee ? value(existingFee, "amount") : "";
+      }
+    }
+    setSharedSchoolFees(nextFees);
+
+    const nextSeniorFees: Record<string, Record<string, string>> = {};
+    for (const className of SENIOR_SCHOOL_FEE_CLASS_OPTIONS) {
+      const admissionFee = targetSchoolFees.find((fee) =>
+        value(fee, "class_name") === className
+        && value(fee, "fee_type") === "admission"
+        && value(fee, "active") === "true",
+      );
+      const yearlyFee = targetSchoolFees.find((fee) =>
+        value(fee, "class_name") === className
+        && value(fee, "fee_type") === "yearly"
+        && value(fee, "active") === "true",
+      );
+      const breakdowns = allData.feeBreakdowns.filter((line) =>
+        value(line, "fee_structure_id") === value(yearlyFee ?? {}, "id"),
+      );
+      nextSeniorFees[className] = {
+        admission: admissionFee ? value(admissionFee, "amount") : "",
+      };
+      for (let index = 0; index < SENIOR_INSTALLMENT_COLUMNS.length; index += 1) {
+        const installment = SENIOR_INSTALLMENT_COLUMNS[index];
+        const breakdown = breakdowns.find((line) => value(line, "label") === `Installment ${index + 1}`);
+        nextSeniorFees[className][installment.value] = breakdown ? value(breakdown, "amount") : "";
+      }
+    }
+    setSharedSeniorSchoolFees(nextSeniorFees);
+
+    const selectedWingId = feeSetupTarget.startsWith("wing:")
+      ? feeSetupTarget.slice("wing:".length)
+      : "";
+    const nextSangeetFees: Record<string, string> = {};
+    for (const className of SANGEET_CLASS_OPTIONS) {
+      for (const instrument of SANGEET_INSTRUMENT_OPTIONS) {
+        for (const feeColumn of SANGEET_FEE_COLUMNS) {
+          const existingFee = allData.feeStructures.find((fee) =>
+            value(fee, "wing_id") === selectedWingId
+            && value(fee, "class_name") === className
+            && value(fee, "fee_name") === instrument
+            && value(fee, "fee_type") === feeColumn.value
+            && value(fee, "active") === "true",
+          );
+          nextSangeetFees[sangeetFeeKey(className, instrument, feeColumn.value)] = existingFee
+            ? value(existingFee, "amount")
+            : "";
+        }
+      }
+    }
+    setSangeetFees(nextSangeetFees);
+
+    const nextKabyaKanonFees: Record<string, string> = {};
+    for (const className of KABYA_KANON_CLASS_OPTIONS) {
+      const monthlyFee = allData.feeStructures.find((fee) =>
+        value(fee, "wing_id") === selectedWingId
+        && value(fee, "class_name") === className
+        && value(fee, "fee_name") === "Monthly fee"
+        && value(fee, "fee_type") === "monthly"
+        && value(fee, "active") === "true",
+      );
+      nextKabyaKanonFees[className] = monthlyFee ? value(monthlyFee, "amount") : "";
+    }
+    setKabyaKanonFees(nextKabyaKanonFees);
+
+    const nextChitrakalaFees: Record<string, Record<string, string>> = {};
+    for (const className of CHITRAKALA_CLASS_OPTIONS) {
+      nextChitrakalaFees[className] = {};
+      for (const feeColumn of SANGEET_FEE_COLUMNS) {
+        const existingFee = allData.feeStructures.find((fee) =>
+          value(fee, "wing_id") === selectedWingId
+          && value(fee, "class_name") === className
+          && value(fee, "fee_name") === feeColumn.label
+          && value(fee, "fee_type") === feeColumn.value
+          && value(fee, "active") === "true",
+        );
+        nextChitrakalaFees[className][feeColumn.value] = existingFee ? value(existingFee, "amount") : "";
+      }
+    }
+    setChitrakalaFees(nextChitrakalaFees);
+
+    const nextComputerEducationFees: Record<string, Record<string, string>> = {};
+    for (const courseName of COMPUTER_EDUCATION_COURSE_OPTIONS) {
+      nextComputerEducationFees[courseName] = {};
+      for (const feeColumn of SANGEET_FEE_COLUMNS) {
+        const existingFee = allData.feeStructures.find((fee) =>
+          value(fee, "wing_id") === selectedWingId
+          && value(fee, "class_name") === courseName
+          && value(fee, "fee_name") === feeColumn.label
+          && value(fee, "fee_type") === feeColumn.value
+          && value(fee, "active") === "true",
+        );
+        nextComputerEducationFees[courseName][feeColumn.value] = existingFee ? value(existingFee, "amount") : "";
+      }
+    }
+    setComputerEducationFees(nextComputerEducationFees);
+  }, [allData.feeBreakdowns, allData.feeStructures, allData.schools, feeSetupTarget]);
+
+  useEffect(() => {
     const client = supabase;
     if (!client || !selectedWing || !["superadmin", "wing_admin"].includes(profile.role)) {
       setWingStudentOptions([]);
@@ -420,6 +627,10 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     () => new Map(data.sections.map((section) => [value(section, "id"), section])),
     [data.sections],
   );
+  const allSectionsById = useMemo(
+    () => new Map(allData.sections.map((section) => [value(section, "id"), section])),
+    [allData.sections],
+  );
   const subjectById = useMemo(
     () => new Map(data.subjects.map((subject) => [value(subject, "id"), subject])),
     [data.subjects],
@@ -444,6 +655,716 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       setMessageIsError(false);
       formElement.reset();
       await refresh();
+    }
+    setBusy(false);
+  }
+
+  async function saveSharedSchoolFees() {
+    if (!supabase) {
+      setMessage("Supabase is not configured.");
+      setMessageIsError(true);
+      return;
+    }
+    const targetSchoolIds = feeSetupTarget === "all-schools"
+      ? allData.schools.map((school) => value(school, "id")).filter(Boolean)
+      : feeSetupTarget.startsWith("school:")
+        ? [feeSetupTarget.slice("school:".length)]
+        : [];
+    const schools = allData.schools.filter((school) => targetSchoolIds.includes(value(school, "id")));
+    if (!schools.length) {
+      setMessage("Select an active school or All Schools before saving school fees.");
+      setMessageIsError(true);
+      return;
+    }
+
+    const schoolFeeStructures = allData.feeStructures.filter((fee) =>
+      targetSchoolIds.includes(value(fee, "school_id")),
+    );
+    const latestAcademicYear = schoolFeeStructures
+      .map((fee) => value(fee, "academic_year"))
+      .filter(Boolean)
+      .sort((left, right) => right.localeCompare(left))[0] ?? currentAcademicYear();
+    const inserts: Row[] = [];
+    const operations: Array<() => Promise<string | null>> = [];
+    let hasFeeAmount = false;
+
+    const academicYearFor = (className: string, feeType: string) => {
+      const classFeeStructures = schoolFeeStructures.filter((fee) =>
+        value(fee, "class_name") === className && value(fee, "fee_type") === feeType,
+      );
+      return classFeeStructures
+        .map((fee) => value(fee, "academic_year"))
+        .filter(Boolean)
+        .sort((left, right) => right.localeCompare(left))[0] ?? latestAcademicYear;
+    };
+
+    const saveFeeStructure = async (
+      schoolId: string,
+      className: string,
+      feeType: string,
+      feeName: string,
+      feeAmount: number,
+    ): Promise<{ ids: string[]; error: string | null }> => {
+      const academicYear = academicYearFor(className, feeType);
+      const matching = schoolFeeStructures.some((fee) =>
+        value(fee, "school_id") === schoolId
+        && value(fee, "class_name") === className
+        && value(fee, "fee_type") === feeType
+        && value(fee, "academic_year") === academicYear,
+      );
+
+      if (matching) {
+        const { data: updated, error } = await supabase
+          .from("fee_structures")
+          .update({ fee_name: feeName, amount: feeAmount, active: true })
+          .eq("school_id", schoolId)
+          .eq("class_name", className)
+          .eq("fee_type", feeType)
+          .eq("academic_year", academicYear)
+          .select("id");
+        if (error) return { ids: [], error: error.message };
+        const ids = (updated ?? []).map((row) => value(row, "id")).filter(Boolean);
+        return ids.length
+          ? { ids, error: null }
+          : { ids: [], error: `No ${className} ${feeName.toLowerCase()} record was updated for one school.` };
+      }
+
+      const { data: inserted, error } = await supabase
+        .from("fee_structures")
+        .insert({
+          school_id: schoolId,
+          wing_id: null,
+          class_name: className,
+          fee_name: feeName,
+          fee_type: feeType,
+          amount: feeAmount,
+          academic_year: academicYear,
+          active: true,
+          created_by: profile.id,
+        })
+        .select("id");
+      if (error) return { ids: [], error: error.message };
+      const ids = (inserted ?? []).map((row) => value(row, "id")).filter(Boolean);
+      return ids.length
+        ? { ids, error: null }
+        : { ids: [], error: `No ${className} ${feeName.toLowerCase()} record was created for one school.` };
+    };
+
+    const saveInstallments = async (feeStructureId: string, amounts: number[]) => {
+      const { data: currentRows, error: loadError } = await supabase
+        .from("fee_breakdowns")
+        .select("id, label")
+        .eq("fee_structure_id", feeStructureId);
+      if (loadError) return loadError.message;
+
+      const existingRows = currentRows ?? [];
+      const usedIds = new Set<string>();
+      const writes: Array<() => Promise<string | null>> = [];
+      const newRows: Row[] = [];
+      for (let index = 0; index < SENIOR_INSTALLMENT_COLUMNS.length; index += 1) {
+        const label = `Installment ${index + 1}`;
+        const existing = existingRows.find((row) =>
+          value(row, "label") === label && !usedIds.has(value(row, "id")),
+        );
+        if (existing) {
+          const id = value(existing, "id");
+          usedIds.add(id);
+          writes.push(async () => {
+            const { error } = await supabase
+              .from("fee_breakdowns")
+              .update({ amount: amounts[index] })
+              .eq("id", id);
+            return error?.message ?? null;
+          });
+        } else {
+          newRows.push({
+            fee_structure_id: feeStructureId,
+            label,
+            amount: amounts[index],
+            due_month: null,
+            due_day: null,
+          });
+        }
+      }
+
+      if (newRows.length) {
+        writes.push(async () => {
+          const { error } = await supabase.from("fee_breakdowns").insert(newRows);
+          return error?.message ?? null;
+        });
+      }
+      const writeErrors = await Promise.all(writes.map((write) => write()));
+      const writeError = writeErrors.find((error) => error !== null);
+      if (writeError) return writeError;
+
+      const obsoleteIds = existingRows
+        .map((row) => value(row, "id"))
+        .filter((id) => id && !usedIds.has(id));
+      if (obsoleteIds.length) {
+        const { error } = await supabase.from("fee_breakdowns").delete().in("id", obsoleteIds);
+        if (error) return error.message;
+      }
+      return null;
+    };
+
+    for (const className of SCHOOL_FEE_CLASS_OPTIONS) {
+      for (const feeColumn of SCHOOL_FEE_COLUMNS) {
+        const rawAmount = sharedSchoolFees[className]?.[feeColumn.value]?.trim() ?? "";
+        if (!rawAmount) continue;
+        const feeAmount = Number(rawAmount);
+        if (!Number.isFinite(feeAmount) || feeAmount < 0) {
+          setMessage(`Enter a valid non-negative amount for ${className} ${feeColumn.label.toLowerCase()}.`);
+          setMessageIsError(true);
+          return;
+        }
+        hasFeeAmount = true;
+
+        const academicYear = academicYearFor(className, feeColumn.value);
+        const classFeeStructures = schoolFeeStructures.filter((fee) =>
+          value(fee, "class_name") === className && value(fee, "fee_type") === feeColumn.value,
+        );
+
+        for (const school of schools) {
+          const schoolId = value(school, "id");
+          const existingForYear = classFeeStructures.some((fee) =>
+            value(fee, "school_id") === schoolId && value(fee, "academic_year") === academicYear,
+          );
+          if (existingForYear) {
+            operations.push(async () => {
+              const { error } = await supabase
+                .from("fee_structures")
+                .update({ fee_name: feeColumn.label, amount: feeAmount, active: true })
+                .eq("school_id", schoolId)
+                .eq("class_name", className)
+                .eq("fee_type", feeColumn.value)
+                .eq("academic_year", academicYear);
+              return error?.message ?? null;
+            });
+          } else {
+            inserts.push({
+              school_id: schoolId,
+              wing_id: null,
+              class_name: className,
+              fee_name: feeColumn.label,
+              fee_type: feeColumn.value,
+              amount: feeAmount,
+              academic_year: academicYear,
+              active: true,
+              created_by: profile.id,
+            });
+          }
+        }
+      }
+    }
+
+    for (const className of SENIOR_SCHOOL_FEE_CLASS_OPTIONS) {
+      const admissionAmount = sharedSeniorSchoolFees[className]?.admission?.trim() ?? "";
+      if (admissionAmount) {
+        const parsedAmount = Number(admissionAmount);
+        if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+          setMessage(`Enter a valid non-negative admission fee for ${className}.`);
+          setMessageIsError(true);
+          return;
+        }
+        hasFeeAmount = true;
+        for (const school of schools) {
+          operations.push(async () => {
+            const result = await saveFeeStructure(
+              value(school, "id"),
+              className,
+              "admission",
+              "Admission fee",
+              parsedAmount,
+            );
+            return result.error;
+          });
+        }
+      }
+
+      const installmentValues = SENIOR_INSTALLMENT_COLUMNS.map((column) =>
+        sharedSeniorSchoolFees[className]?.[column.value]?.trim() ?? "",
+      );
+      const filledInstallments = installmentValues.filter(Boolean).length;
+      if (filledInstallments > 0 && filledInstallments < SENIOR_INSTALLMENT_COLUMNS.length) {
+        setMessage(`Enter all three installment amounts for ${className}, or leave all three blank.`);
+        setMessageIsError(true);
+        return;
+      }
+      if (filledInstallments === SENIOR_INSTALLMENT_COLUMNS.length) {
+        const parsedAmounts = installmentValues.map(Number);
+        if (parsedAmounts.some((feeAmount) => !Number.isFinite(feeAmount) || feeAmount < 0)) {
+          setMessage(`Enter valid non-negative installment amounts for ${className}.`);
+          setMessageIsError(true);
+          return;
+        }
+        hasFeeAmount = true;
+        const yearlyAmount = parsedAmounts.reduce((total, feeAmount) => total + feeAmount, 0);
+        for (const school of schools) {
+          operations.push(async () => {
+            const result = await saveFeeStructure(
+              value(school, "id"),
+              className,
+              "yearly",
+              "Yearly fee",
+              yearlyAmount,
+            );
+            if (result.error) return result.error;
+            for (const id of result.ids) {
+              const breakdownError = await saveInstallments(id, parsedAmounts);
+              if (breakdownError) return breakdownError;
+            }
+            return null;
+          });
+        }
+      }
+    }
+
+    if (!hasFeeAmount) {
+      setMessage("Enter at least one fee amount before saving.");
+      setMessageIsError(true);
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    if (inserts.length) {
+      operations.push(async () => {
+        const { error } = await supabase.from("fee_structures").insert(inserts);
+        return error?.message ?? null;
+      });
+    }
+    const errors = await Promise.all(operations.map((operation) => operation()));
+    await refresh();
+    const firstError = errors.find((error) => error !== null);
+    if (firstError) {
+      setMessage(`Some school fees could not be saved: ${firstError}`);
+      setMessageIsError(true);
+    } else {
+      const targetName = feeSetupTarget === "all-schools" ? "all active schools" : value(schools[0], "name");
+      setMessage(`Fee amounts and installments saved for ${targetName}.`);
+      setMessageIsError(false);
+    }
+    setBusy(false);
+  }
+
+  async function saveSangeetFees() {
+    if (!supabase) {
+      setMessage("Supabase is not configured.");
+      setMessageIsError(true);
+      return;
+    }
+    const wingId = feeSetupTarget.startsWith("wing:")
+      ? feeSetupTarget.slice("wing:".length)
+      : "";
+    const wing = allData.wings.find((item) =>
+      value(item, "id") === wingId && value(item, "kind") === "program",
+    );
+    if (!wing) {
+      setMessage("Select an active program wing before saving its fees.");
+      setMessageIsError(true);
+      return;
+    }
+
+    const wingFeeStructures = allData.feeStructures.filter((fee) => value(fee, "wing_id") === wingId);
+    const latestAcademicYear = wingFeeStructures
+      .map((fee) => value(fee, "academic_year"))
+      .filter(Boolean)
+      .sort((left, right) => right.localeCompare(left))[0] ?? currentAcademicYear();
+    const inserts: Row[] = [];
+    const operations: Array<() => Promise<string | null>> = [];
+    let hasFeeAmount = false;
+
+    for (const className of SANGEET_CLASS_OPTIONS) {
+      for (const instrument of SANGEET_INSTRUMENT_OPTIONS) {
+        for (const feeColumn of SANGEET_FEE_COLUMNS) {
+          const rawAmount = sangeetFees[sangeetFeeKey(className, instrument, feeColumn.value)]?.trim() ?? "";
+          if (!rawAmount) continue;
+          const feeAmount = Number(rawAmount);
+          if (!Number.isFinite(feeAmount) || feeAmount < 0) {
+            setMessage(`Enter a valid non-negative ${feeColumn.label.toLowerCase()} for ${className} ${instrument}.`);
+            setMessageIsError(true);
+            return;
+          }
+          hasFeeAmount = true;
+
+          const matchingStructures = wingFeeStructures.filter((fee) =>
+            value(fee, "class_name") === className
+            && value(fee, "fee_name") === instrument
+            && value(fee, "fee_type") === feeColumn.value,
+          );
+          const academicYear = matchingStructures
+            .map((fee) => value(fee, "academic_year"))
+            .filter(Boolean)
+            .sort((left, right) => right.localeCompare(left))[0] ?? latestAcademicYear;
+          const existingForYear = matchingStructures.some((fee) =>
+            value(fee, "academic_year") === academicYear,
+          );
+
+          if (existingForYear) {
+            operations.push(async () => {
+              const { error } = await supabase
+                .from("fee_structures")
+                .update({ amount: feeAmount, active: true })
+                .eq("wing_id", wingId)
+                .eq("class_name", className)
+                .eq("fee_name", instrument)
+                .eq("fee_type", feeColumn.value)
+                .eq("academic_year", academicYear);
+              return error?.message ?? null;
+            });
+          } else {
+            inserts.push({
+              school_id: null,
+              wing_id: wingId,
+              class_name: className,
+              fee_name: instrument,
+              fee_type: feeColumn.value,
+              amount: feeAmount,
+              academic_year: academicYear,
+              active: true,
+              created_by: profile.id,
+            });
+          }
+        }
+      }
+    }
+
+    if (!hasFeeAmount) {
+      setMessage("Enter at least one Sangeet fee amount before saving.");
+      setMessageIsError(true);
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    if (inserts.length) {
+      operations.push(async () => {
+        const { error } = await supabase.from("fee_structures").insert(inserts);
+        return error?.message ?? null;
+      });
+    }
+    const errors = await Promise.all(operations.map((operation) => operation()));
+    await refresh();
+    const firstError = errors.find((error) => error !== null);
+    if (firstError) {
+      setMessage(`Some Sangeet fees could not be saved: ${firstError}`);
+      setMessageIsError(true);
+    } else {
+      setMessage("Sangeet Kala Academy fees saved.");
+      setMessageIsError(false);
+    }
+    setBusy(false);
+  }
+
+  async function saveKabyaKanonFees() {
+    if (!supabase) {
+      setMessage("Supabase is not configured.");
+      setMessageIsError(true);
+      return;
+    }
+    const wingId = "prayas-kabya-kanon";
+    const wing = allData.wings.find((item) =>
+      value(item, "id") === wingId && value(item, "kind") === "program",
+    );
+    if (!wing) {
+      setMessage("Prayas Kabya Kanon is not available as an active program wing.");
+      setMessageIsError(true);
+      return;
+    }
+
+    const wingFeeStructures = allData.feeStructures.filter((fee) => value(fee, "wing_id") === wingId);
+    const latestAcademicYear = wingFeeStructures
+      .map((fee) => value(fee, "academic_year"))
+      .filter(Boolean)
+      .sort((left, right) => right.localeCompare(left))[0] ?? currentAcademicYear();
+    const inserts: Row[] = [];
+    const operations: Array<() => Promise<string | null>> = [];
+    let hasFeeAmount = false;
+
+    for (const className of KABYA_KANON_CLASS_OPTIONS) {
+      const rawAmount = kabyaKanonFees[className]?.trim() ?? "";
+      if (!rawAmount) continue;
+      const feeAmount = Number(rawAmount);
+      if (!Number.isFinite(feeAmount) || feeAmount < 0) {
+        setMessage(`Enter a valid non-negative monthly fee for ${className}.`);
+        setMessageIsError(true);
+        return;
+      }
+      hasFeeAmount = true;
+
+      const matchingStructures = wingFeeStructures.filter((fee) =>
+        value(fee, "class_name") === className
+        && value(fee, "fee_name") === "Monthly fee"
+        && value(fee, "fee_type") === "monthly",
+      );
+      const academicYear = matchingStructures
+        .map((fee) => value(fee, "academic_year"))
+        .filter(Boolean)
+        .sort((left, right) => right.localeCompare(left))[0] ?? latestAcademicYear;
+      const existingForYear = matchingStructures.some((fee) =>
+        value(fee, "academic_year") === academicYear,
+      );
+
+      if (existingForYear) {
+        operations.push(async () => {
+          const { error } = await supabase
+            .from("fee_structures")
+            .update({ amount: feeAmount, active: true })
+            .eq("wing_id", wingId)
+            .eq("class_name", className)
+            .eq("fee_name", "Monthly fee")
+            .eq("fee_type", "monthly")
+            .eq("academic_year", academicYear);
+          return error?.message ?? null;
+        });
+      } else {
+        inserts.push({
+          school_id: null,
+          wing_id: wingId,
+          class_name: className,
+          fee_name: "Monthly fee",
+          fee_type: "monthly",
+          amount: feeAmount,
+          academic_year: academicYear,
+          active: true,
+          created_by: profile.id,
+        });
+      }
+    }
+
+    if (!hasFeeAmount) {
+      setMessage("Enter at least one monthly fee before saving.");
+      setMessageIsError(true);
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    if (inserts.length) {
+      operations.push(async () => {
+        const { error } = await supabase.from("fee_structures").insert(inserts);
+        return error?.message ?? null;
+      });
+    }
+    const errors = await Promise.all(operations.map((operation) => operation()));
+    await refresh();
+    const firstError = errors.find((error) => error !== null);
+    if (firstError) {
+      setMessage(`Some Prayas Kabya Kanon fees could not be saved: ${firstError}`);
+      setMessageIsError(true);
+    } else {
+      setMessage("Prayas Kabya Kanon monthly fees saved.");
+      setMessageIsError(false);
+    }
+    setBusy(false);
+  }
+
+  async function saveChitrakalaFees() {
+    if (!supabase) {
+      setMessage("Supabase is not configured.");
+      setMessageIsError(true);
+      return;
+    }
+    const wingId = "bokakhat-chitrakala-bidyalay";
+    const wing = allData.wings.find((item) =>
+      value(item, "id") === wingId && value(item, "kind") === "program",
+    );
+    if (!wing) {
+      setMessage("Bokakhat Chitrakala Bidyalay is not available as an active program wing.");
+      setMessageIsError(true);
+      return;
+    }
+
+    const wingFeeStructures = allData.feeStructures.filter((fee) => value(fee, "wing_id") === wingId);
+    const latestAcademicYear = wingFeeStructures
+      .map((fee) => value(fee, "academic_year"))
+      .filter(Boolean)
+      .sort((left, right) => right.localeCompare(left))[0] ?? currentAcademicYear();
+    const inserts: Row[] = [];
+    const operations: Array<() => Promise<string | null>> = [];
+    let hasFeeAmount = false;
+
+    for (const className of CHITRAKALA_CLASS_OPTIONS) {
+      for (const feeColumn of SANGEET_FEE_COLUMNS) {
+        const rawAmount = chitrakalaFees[className]?.[feeColumn.value]?.trim() ?? "";
+        if (!rawAmount) continue;
+        const feeAmount = Number(rawAmount);
+        if (!Number.isFinite(feeAmount) || feeAmount < 0) {
+          setMessage(`Enter a valid non-negative ${feeColumn.label.toLowerCase()} for ${className}.`);
+          setMessageIsError(true);
+          return;
+        }
+        hasFeeAmount = true;
+
+        const matchingStructures = wingFeeStructures.filter((fee) =>
+          value(fee, "class_name") === className
+          && value(fee, "fee_name") === feeColumn.label
+          && value(fee, "fee_type") === feeColumn.value,
+        );
+        const academicYear = matchingStructures
+          .map((fee) => value(fee, "academic_year"))
+          .filter(Boolean)
+          .sort((left, right) => right.localeCompare(left))[0] ?? latestAcademicYear;
+        const existingForYear = matchingStructures.some((fee) =>
+          value(fee, "academic_year") === academicYear,
+        );
+
+        if (existingForYear) {
+          operations.push(async () => {
+            const { error } = await supabase
+              .from("fee_structures")
+              .update({ amount: feeAmount, active: true })
+              .eq("wing_id", wingId)
+              .eq("class_name", className)
+              .eq("fee_name", feeColumn.label)
+              .eq("fee_type", feeColumn.value)
+              .eq("academic_year", academicYear);
+            return error?.message ?? null;
+          });
+        } else {
+          inserts.push({
+            school_id: null,
+            wing_id: wingId,
+            class_name: className,
+            fee_name: feeColumn.label,
+            fee_type: feeColumn.value,
+            amount: feeAmount,
+            academic_year: academicYear,
+            active: true,
+            created_by: profile.id,
+          });
+        }
+      }
+    }
+
+    if (!hasFeeAmount) {
+      setMessage("Enter at least one Bokakhat Chitrakala Bidyalay fee before saving.");
+      setMessageIsError(true);
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    if (inserts.length) {
+      operations.push(async () => {
+        const { error } = await supabase.from("fee_structures").insert(inserts);
+        return error?.message ?? null;
+      });
+    }
+    const errors = await Promise.all(operations.map((operation) => operation()));
+    await refresh();
+    const firstError = errors.find((error) => error !== null);
+    if (firstError) {
+      setMessage(`Some Bokakhat Chitrakala Bidyalay fees could not be saved: ${firstError}`);
+      setMessageIsError(true);
+    } else {
+      setMessage("Bokakhat Chitrakala Bidyalay fees saved.");
+      setMessageIsError(false);
+    }
+    setBusy(false);
+  }
+
+  async function saveComputerEducationFees() {
+    if (!supabase) {
+      setMessage("Supabase is not configured.");
+      setMessageIsError(true);
+      return;
+    }
+    const wingId = "computer-education-center";
+    const wing = allData.wings.find((item) =>
+      value(item, "id") === wingId && value(item, "kind") === "program",
+    );
+    if (!wing) {
+      setMessage("Computer Education Center is not available as an active program wing.");
+      setMessageIsError(true);
+      return;
+    }
+
+    const wingFeeStructures = allData.feeStructures.filter((fee) => value(fee, "wing_id") === wingId);
+    const latestAcademicYear = wingFeeStructures
+      .map((fee) => value(fee, "academic_year"))
+      .filter(Boolean)
+      .sort((left, right) => right.localeCompare(left))[0] ?? currentAcademicYear();
+    const inserts: Row[] = [];
+    const operations: Array<() => Promise<string | null>> = [];
+    let hasFeeAmount = false;
+
+    for (const courseName of COMPUTER_EDUCATION_COURSE_OPTIONS) {
+      for (const feeColumn of SANGEET_FEE_COLUMNS) {
+        const rawAmount = computerEducationFees[courseName]?.[feeColumn.value]?.trim() ?? "";
+        if (!rawAmount) continue;
+        const feeAmount = Number(rawAmount);
+        if (!Number.isFinite(feeAmount) || feeAmount < 0) {
+          setMessage(`Enter a valid non-negative ${feeColumn.label.toLowerCase()} for ${courseName}.`);
+          setMessageIsError(true);
+          return;
+        }
+        hasFeeAmount = true;
+
+        const matchingStructures = wingFeeStructures.filter((fee) =>
+          value(fee, "class_name") === courseName
+          && value(fee, "fee_name") === feeColumn.label
+          && value(fee, "fee_type") === feeColumn.value,
+        );
+        const academicYear = matchingStructures
+          .map((fee) => value(fee, "academic_year"))
+          .filter(Boolean)
+          .sort((left, right) => right.localeCompare(left))[0] ?? latestAcademicYear;
+        const existingForYear = matchingStructures.some((fee) =>
+          value(fee, "academic_year") === academicYear,
+        );
+
+        if (existingForYear) {
+          operations.push(async () => {
+            const { error } = await supabase
+              .from("fee_structures")
+              .update({ amount: feeAmount, active: true })
+              .eq("wing_id", wingId)
+              .eq("class_name", courseName)
+              .eq("fee_name", feeColumn.label)
+              .eq("fee_type", feeColumn.value)
+              .eq("academic_year", academicYear);
+            return error?.message ?? null;
+          });
+        } else {
+          inserts.push({
+            school_id: null,
+            wing_id: wingId,
+            class_name: courseName,
+            fee_name: feeColumn.label,
+            fee_type: feeColumn.value,
+            amount: feeAmount,
+            academic_year: academicYear,
+            active: true,
+            created_by: profile.id,
+          });
+        }
+      }
+    }
+
+    if (!hasFeeAmount) {
+      setMessage("Enter at least one Computer Education Center fee before saving.");
+      setMessageIsError(true);
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    if (inserts.length) {
+      operations.push(async () => {
+        const { error } = await supabase.from("fee_structures").insert(inserts);
+        return error?.message ?? null;
+      });
+    }
+    const errors = await Promise.all(operations.map((operation) => operation()));
+    await refresh();
+    const firstError = errors.find((error) => error !== null);
+    if (firstError) {
+      setMessage(`Some Computer Education Center fees could not be saved: ${firstError}`);
+      setMessageIsError(true);
+    } else {
+      setMessage("Computer Education Center fees saved.");
+      setMessageIsError(false);
     }
     setBusy(false);
   }
@@ -740,6 +1661,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
 
   const isSchoolAdmin = profile.role === "school_admin";
   const isSuperadmin = profile.role === "superadmin";
+  const isSuperadminWingsView = isSuperadmin && superadminSection === "wings";
   const isSchoolManager = isSchoolAdmin || isSuperadmin;
   const adminSectionVisible = (superadminPage: string, schoolAdminPage: string) => (
     isSuperadmin
@@ -749,46 +1671,86 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
         : true
   );
   const schoolsById = new Map(data.schools.map((school) => [value(school, "id"), value(school, "name")]));
+  if (profile.school_id && !schoolsById.has(profile.school_id)) {
+    schoolsById.set(profile.school_id, profile.school_id
+      .split("-")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" "));
+  }
+  const schoolAdminSchoolName = profile.school_id
+    ? schoolsById.get(profile.school_id) ?? "School not assigned"
+    : "School not assigned";
+  const schoolLogosByName = new Map([
+    ["bokakhat jatiya bidyalay", "/images/SCHOOLS/s1l.png"],
+    ["mohuramukh jatiya bidyalay", "/images/SCHOOLS/s2l.jpg"],
+    ["brahmaputra jatiya bidyalay", "/images/SCHOOLS/s2l.jpg"],
+  ]);
+  const schoolAdminSchoolLogo = schoolLogosByName.get(schoolAdminSchoolName.trim().toLowerCase());
   const sectionName = (id: string) => {
     const section = classById.get(id);
     return section ? `${value(section, "class_name")} · ${value(section, "section_name")}` : "Class";
   };
-  const matchingStudents = data.students
-    .filter((student) => {
-      const schoolName = schoolsById.get(value(student, "school_id")) ?? "";
-      const search = studentSearch.trim().toLowerCase();
-      return !search || [
-        value(student, "full_name"),
-        value(student, "student_code"),
-        value(student, "phone"),
-        value(student, "guardian_name"),
-        value(student, "roll_number"),
-        schoolName,
-        sectionName(value(student, "class_section_id")),
-      ].some((field) => field.toLowerCase().includes(search));
-    })
-    .sort((left, right) => {
-      const leftKey = studentSort === "school"
-        ? schoolsById.get(value(left, "school_id")) ?? ""
-        : studentSort === "class"
-          ? sectionName(value(left, "class_section_id"))
-          : value(left, "full_name");
-      const rightKey = studentSort === "school"
-        ? schoolsById.get(value(right, "school_id")) ?? ""
-        : studentSort === "class"
-          ? sectionName(value(right, "class_section_id"))
-          : value(right, "full_name");
-      return leftKey.localeCompare(rightKey);
+  const studentAdmissionKey = (schoolId: string, fullName: string, phone: string) =>
+    `${schoolId}|${fullName.trim().toLowerCase()}|${phone.trim()}`;
+  const approvedAdmissionByStudent = new Map(allData.admissions
+    .filter((admission) => value(admission, "status") === "approved")
+    .map((admission) => [
+      studentAdmissionKey(value(admission, "school_id"), value(admission, "applicant_name"), value(admission, "phone")),
+      admission,
+    ]));
+  const studentAdmission = (student: Row) => approvedAdmissionByStudent.get(
+    studentAdmissionKey(value(student, "school_id"), value(student, "full_name"), value(student, "phone")),
+  ) ?? {};
+  const schoolAdminStudentColumns: Array<{ id: string; label: string; getValue: (student: Row, admission: Row) => string }> = [
+    { id: "full_name", label: "Full name", getValue: (student) => value(student, "full_name") },
+    { id: "father_name", label: "Father name", getValue: (student, admission) => value(admission, "father_name") || value(student, "guardian_name") },
+    { id: "mother_name", label: "Mother name", getValue: (_student, admission) => value(admission, "mother_name") },
+    { id: "dob", label: "DOB", getValue: (_student, admission) => value(admission, "date_of_birth") },
+    { id: "gender", label: "Gender", getValue: (_student, admission) => value(admission, "gender") },
+    { id: "aadhaar", label: "Aadhaar number", getValue: (_student, admission) => value(admission, "aadhaar_last4") ? `•••• •••• ${value(admission, "aadhaar_last4")}` : "" },
+    { id: "caste", label: "Caste category", getValue: (_student, admission) => value(admission, "caste_category") },
+    { id: "phone", label: "Phone number", getValue: (student) => value(student, "phone") },
+    { id: "email", label: "Email", getValue: (_student, admission) => value(admission, "email") },
+    { id: "address", label: "Address", getValue: (_student, admission) => value(admission, "address") },
+    { id: "pin_code", label: "PIN code", getValue: (_student, admission) => value(admission, "pin_code") },
+    { id: "transport", label: "Need transport facility", getValue: (_student, admission) => value(admission, "transport_required") === "true" ? "Yes" : value(admission, "transport_required") === "false" ? "No" : "" },
+    { id: "hostel", label: "Need hostel facility", getValue: (_student, admission) => value(admission, "hostel_required") === "true" ? "Yes" : value(admission, "hostel_required") === "false" ? "No" : "" },
+    { id: "class", label: "Class", getValue: (student) => value(allSectionsById.get(value(student, "class_section_id")) ?? {}, "class_name") },
+    { id: "section", label: "Section", getValue: (student) => value(allSectionsById.get(value(student, "class_section_id")) ?? {}, "section_name") },
+    { id: "roll_number", label: "Roll number", getValue: (student) => value(student, "roll_number") },
+  ];
+  const superadminStudentColumns = [
+    { id: "student_code", label: "Student ID", getValue: (student: Row) => value(student, "student_code") },
+    ...schoolAdminStudentColumns,
+    { id: "status", label: "Status", getValue: (student: Row) => value(student, "status") },
+  ];
+  const filteredSuperadminStudents = allData.students.filter((student) => {
+    const admission = studentAdmission(student);
+    return superadminStudentColumns.every(({ id, getValue }) => {
+      const filter = (studentColumnFilters[id] ?? "").trim().toLowerCase();
+      return !filter || getValue(student, admission).toLowerCase().includes(filter);
     });
-  const studentPageSize = 10;
-  const studentPageCount = Math.max(1, Math.ceil(matchingStudents.length / studentPageSize));
-  const pageStudents = matchingStudents.slice(studentPage * studentPageSize, (studentPage + 1) * studentPageSize);
+  });
+  const approvedStudents = data.students.filter((student) => value(student, "status") === "active");
+  const filteredApprovedStudents = approvedStudents.filter((student) => {
+    const admission = studentAdmission(student);
+    return schoolAdminStudentColumns.every(({ id, getValue }) => {
+      const filter = (studentColumnFilters[id] ?? "").trim().toLowerCase();
+      return !filter || getValue(student, admission).toLowerCase().includes(filter);
+    });
+  });
   const visibleInvoices = isSchoolManager
     ? data.invoices
     : data.invoices.filter((invoice) => value(invoice, "student_id") === profile.student_id);
   const pendingPayments = data.payments.filter((payment) => value(payment, "status") === "pending");
   const reviewablePayments = pendingPayments.filter((payment) => isSuperadmin || value(payment, "method") === "cash");
+  const schoolFeePayments = data.payments.filter((payment) => ["monthly", "yearly"].includes(value(payment, "payment_type")));
   const visibleAdmissions = data.admissions;
+  const filteredAdmissions = visibleAdmissions.filter((admission) =>
+    value(admission, "applicant_name").toLowerCase().includes(applicationNameFilter.trim().toLowerCase())
+    && (!applicationClassFilter || value(admission, "requested_class") === applicationClassFilter),
+  );
+  const applicationClassOptions = Array.from(new Set(visibleAdmissions.map((admission) => value(admission, "requested_class")).filter(Boolean))).sort();
   const admissionsById = new Map(data.admissions.map((admission) => [value(admission, "id"), admission]));
   const pendingAdmissionPayments = data.admissionPayments.filter((payment) => value(payment, "status") === "pending");
   const outstandingBalance = (invoice: Row) => Math.max(
@@ -832,7 +1794,43 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  const downloadStudentRecord = (student: Row) => {
+    const admission = studentAdmission(student);
+    const fields: Array<[string, string]> = [
+      ["Student ID", value(student, "student_code")],
+      ["School", schoolsById.get(value(student, "school_id")) ?? value(student, "school_id")],
+      ...schoolAdminStudentColumns.map(({ label, getValue }) => [label, getValue(student, admission)] as [string, string]),
+      ["Status", value(student, "status")],
+    ];
+    const rows = fields.map(([label, fieldValue]) =>
+      `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(fieldValue || "—")}</td></tr>`,
+    ).join("");
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>PACB student record</title><style>body{font:14px Arial,sans-serif;color:#17231b;margin:36px}h1{font-size:22px}p{color:#5f6e63}table{border-collapse:collapse;width:100%;margin-top:24px}th,td{border:1px solid #d6ded7;padding:10px;text-align:left;vertical-align:top}th{width:30%;background:#f3f6f3}@media print{body{margin:18mm}}</style></head><body><h1>Prayas Adhyayan Chakra</h1><p>Student record · ${escapeHtml(value(student, "school_id"))}</p><table>${rows}</table><p>Private school record. Aadhaar is masked for privacy.</p></body></html>`;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = window.document.createElement("a");
+    link.href = url;
+    link.download = `PACB-student-${value(student, "student_code").replace(/[^a-zA-Z0-9_-]/g, "") || "record"}.html`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   const schoolAdminSections = data.sections.filter((section) => isSuperadmin || value(section, "school_id") === profile.school_id);
+  const classSectionGroups = new Map<string, { schoolId: string; className: string; sections: Row[] }>();
+  for (const section of schoolAdminSections) {
+    const schoolId = value(section, "school_id");
+    const className = value(section, "class_name");
+    const key = `${schoolId}:${className}`;
+    const group = classSectionGroups.get(key) ?? { schoolId, className, sections: [] };
+    group.sections.push(section);
+    classSectionGroups.set(key, group);
+  }
+  const groupedClassSections = Array.from(classSectionGroups.values()).sort((left, right) => {
+    const schoolOrder = (schoolsById.get(left.schoolId) ?? left.schoolId).localeCompare(schoolsById.get(right.schoolId) ?? right.schoolId);
+    if (schoolOrder !== 0) return schoolOrder;
+    const leftClassOrder = SCHOOL_CLASS_OPTIONS.indexOf(left.className);
+    const rightClassOrder = SCHOOL_CLASS_OPTIONS.indexOf(right.className);
+    return (leftClassOrder < 0 ? SCHOOL_CLASS_OPTIONS.length : leftClassOrder) - (rightClassOrder < 0 ? SCHOOL_CLASS_OPTIONS.length : rightClassOrder);
+  });
   const selectedTimetableSection = schoolAdminSections.find((section) => value(section, "id") === adminTimetableSection) ?? schoolAdminSections[0];
   const timetableDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
   const timetablePeriods = Array.from(new Set(data.timetable
@@ -850,6 +1848,55 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     ...schoolFinanceRows.flatMap((school) => [school.collections, school.expenses]),
   );
   const programWings = data.wings.filter((wing) => value(wing, "kind") === "program");
+  const wingAnalytics = programWings.map((wing) => {
+    const wingId = value(wing, "id");
+    const enrollments = allData.wingEnrollments.filter((item) => value(item, "wing_id") === wingId);
+    const activeEnrollments = enrollments.filter((item) => value(item, "status") === "active");
+    const wingFinance = summary?.wing_breakdown?.find((item) => value(item, "wing_id") === wingId);
+    const feeStructures = allData.feeStructures.filter((fee) =>
+      value(fee, "wing_id") === wingId && value(fee, "active") === "true",
+    );
+    return {
+      id: wingId,
+      name: value(wing, "name"),
+      enrollmentCount: enrollments.length,
+      activeEnrollmentCount: activeEnrollments.length,
+      activeStudentCount: new Set(activeEnrollments.map((item) => value(item, "student_id"))).size,
+      feeEntryCount: feeStructures.length,
+      classCount: new Set(feeStructures.map((fee) => value(fee, "class_name")).filter(Boolean)).size,
+      totalCollection: wingFinance ? money(wingFinance.sales) : "—",
+      totalExpense: wingFinance ? money(wingFinance.expenses) : "—",
+    };
+  });
+  const commerceWings = allData.wings.filter((wing) => value(wing, "kind") === "commerce");
+  const commerceAnalytics = commerceWings.map((wing) => {
+    const finance = summary?.wing_breakdown?.find((item) => value(item, "wing_id") === value(wing, "id"));
+    return {
+      id: value(wing, "id"),
+      name: value(wing, "name"),
+      orders: finance ? amount(finance.orders) : null,
+      sales: finance ? amount(finance.sales) : null,
+      expenses: finance ? amount(finance.expenses) : null,
+      netProfit: finance ? amount(finance.net_profit) : null,
+    };
+  });
+  const totalCommerceMetric = (metric: "orders" | "sales" | "expenses" | "netProfit") => (
+    commerceAnalytics.length && commerceAnalytics.every((portal) => portal[metric] !== null)
+      ? commerceAnalytics.reduce((total, portal) => total + (portal[metric] ?? 0), 0)
+      : null
+  );
+  const totalCommerceOrders = totalCommerceMetric("orders");
+  const totalCommerceSales = totalCommerceMetric("sales");
+  const totalCommerceExpenses = totalCommerceMetric("expenses");
+  const totalCommerceNetProfit = totalCommerceMetric("netProfit");
+  const programWingIds = new Set(programWings.map((wing) => value(wing, "id")));
+  const activeProgramEnrollments = allData.wingEnrollments.filter(
+    (item) => programWingIds.has(value(item, "wing_id")) && value(item, "status") === "active",
+  );
+  const activeProgramStudents = new Set(activeProgramEnrollments.map((item) => value(item, "student_id")));
+  const activeProgramFeeEntries = allData.feeStructures.filter(
+    (fee) => programWingIds.has(value(fee, "wing_id")) && value(fee, "active") === "true",
+  );
   const selectedWingEnrollments = data.wingEnrollments.filter(
     (enrollment) => value(enrollment, "wing_id") === selectedWing,
   );
@@ -884,9 +1931,6 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             </div>
           </div>
           <div className="flex items-center gap-4">
-            {profile.role === "superadmin" || profile.role === "school_admin" || profile.role === "wing_admin" || profile.role === "commerce_admin" ? (
-              <Link href="/admin" className="hidden text-sm font-bold text-leaf hover:underline sm:block">News administration</Link>
-            ) : null}
             <Link href="/" className="hidden text-sm font-bold text-ink/60 hover:text-ink sm:block">Public site</Link>
             <button onClick={signOut} className="inline-flex items-center gap-2 text-sm font-bold text-ink/65 hover:text-ink">
               <LogOut size={16} aria-hidden="true" /><span className="hidden sm:inline">Sign out</span>
@@ -912,18 +1956,27 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             <aside className="border-b border-white/10 bg-[#102d26] text-white lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-b-0 lg:border-r lg:border-[#dbe5dd]">
               <div className="flex h-full flex-col px-4 py-5 sm:px-5 lg:px-6 lg:py-7">
                 <div className="mb-7 hidden items-center gap-3 lg:flex">
-                  <span className="rounded-2xl bg-[#d9eee0] p-3 text-[#17382f] shadow-lg shadow-black/10"><ShieldCheck size={21} /></span>
-                  <div><p className="text-sm font-bold tracking-[.08em]">PACB CONTROL</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[.2em] text-white/45">Superadmin workspace</p></div>
+                  <Image
+                    src="/images/Prayas/logo.jpg"
+                    alt="Prayas Adhyayan Chakra logo"
+                    width={44}
+                    height={44}
+                    className="h-11 w-11 shrink-0 rounded-xl border border-white/20 object-cover"
+                  />
+                  <div><p className="text-sm font-bold leading-tight">Prayas Adhyayan Chakra</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[.2em] text-white/45">Superadmin workspace</p></div>
                 </div>
                 <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[.2em] text-white/40 lg:block">Workspace</p>
                 <nav aria-label="Superadmin sections" className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
                   {[
-                    { id: "overview", label: "Overview & finance", icon: LayoutDashboard },
+                    { id: "overview", label: "Dashboards", icon: LayoutDashboard },
                     { id: "students", label: "Students", icon: GraduationCap },
-                    { id: "admissions", label: "Admissions & payments", icon: ClipboardList },
+                    { id: "admins", label: "Admins", icon: Users },
+                    { id: "fee-setup", label: "Fee setup", icon: WalletCards },
+                    { id: "wings", label: "Wings", icon: Network },
+                    { id: "e-commerce", label: "E-commerce", icon: CircleDollarSign },
+                    { id: "news", label: "News", icon: Newspaper },
+                    { id: "admissions", label: "Transactions", icon: ClipboardList },
                     { id: "schools", label: "School operations", icon: Building2 },
-                    { id: "accounts", label: "Admins & fee setup", icon: Users },
-                    { id: "programs", label: "Wings & commerce", icon: Network },
                   ].map(({ id, label, icon: Icon }) => (
                     <button key={id} type="button" onClick={() => setSuperadminSection(id)} aria-current={superadminSection === id ? "page" : undefined}
                       className={`group flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition ${superadminSection === id ? "border-white/20 bg-[#d9eee0] text-[#17382f] shadow-lg shadow-black/10" : "border-transparent text-white/65 hover:border-white/10 hover:bg-white/[.07] hover:text-white"}`}>
@@ -947,13 +2000,23 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             <aside className="border-b border-black/10 bg-[#151515] text-white lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-b-0 lg:border-r lg:border-black/10">
               <div className="flex h-full flex-col px-4 py-5 sm:px-5 lg:px-6 lg:py-7">
                 <div className="mb-7 hidden items-center gap-3 lg:flex">
-                  <span className="rounded-2xl bg-red-600 p-3 text-white shadow-lg shadow-red-950/30"><Building2 size={21} /></span>
+                  {schoolAdminSchoolLogo ? (
+                    <Image
+                      src={schoolAdminSchoolLogo}
+                      alt={`${schoolAdminSchoolName} logo`}
+                      width={44}
+                      height={44}
+                      className="h-11 w-11 shrink-0 rounded-xl border border-white/20 bg-white p-0.5 object-contain"
+                    />
+                  ) : (
+                    <span className="rounded-2xl bg-red-600 p-3 text-white shadow-lg shadow-red-950/30"><Building2 size={21} /></span>
+                  )}
                   <div>
-                    <p className="text-sm font-bold tracking-[.08em]">PACB SCHOOL</p>
+                    <p className="max-w-[170px] text-sm font-bold leading-tight">{schoolAdminSchoolName}</p>
                     <p className="mt-1 text-[10px] font-semibold uppercase tracking-[.2em] text-white/45">Admin workspace</p>
                   </div>
                 </div>
-                <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[.2em] text-white/40 lg:block">School management</p>
+                <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[.2em] text-white/40 lg:block">Workspace</p>
                 <nav aria-label="School admin sections" className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
                   {[
                     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -964,6 +2027,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     { id: "classes", label: "Classes", icon: BookOpen },
                     { id: "subjects", label: "Subjects", icon: ClipboardCheck },
                     { id: "timetable", label: "Time Table", icon: CalendarDays },
+                    { id: "notifications", label: "Notification", icon: Bell },
+                    { id: "rankers", label: "Rankers", icon: Trophy },
                   ].map(({ id, label, icon: Icon }) => (
                     <button
                       key={id}
@@ -975,6 +2040,14 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <Icon size={18} aria-hidden="true" /><span>{label}</span>
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => setSchoolAdminSection("news")}
+                    aria-current={schoolAdminSection === "news" ? "page" : undefined}
+                    className={`flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition ${schoolAdminSection === "news" ? "border-red-500 bg-red-600 text-white shadow-lg shadow-red-950/25" : "border-transparent text-white/65 hover:border-white/10 hover:bg-white/[.07] hover:text-white"}`}
+                  >
+                    <Newspaper size={18} aria-hidden="true" /><span>News</span>
+                  </button>
                 </nav>
                 <div className="mt-auto hidden border-t border-white/10 pt-5 lg:block">
                   <div className="mb-3 rounded-2xl border border-white/10 bg-white/[.04] px-3.5 py-3">
@@ -990,7 +2063,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             </aside>
           )}
           <section className={isSuperadmin || isSchoolAdmin ? "min-w-0 bg-[#f4f6f3] px-4 py-6 sm:px-7 lg:px-9 lg:py-8 xl:px-12" : ""}>
-            {isSchoolAdmin && (
+            {isSchoolAdmin && schoolAdminSection !== "applications" && (
               <>
                 <div className="mb-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e1e8e2] bg-white px-4 py-3.5 shadow-sm sm:px-5">
                   <div className="flex items-center gap-3">
@@ -1001,9 +2074,6 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Link href="/admin" className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:bg-[#f1f6f2]">
-                      <Newspaper size={16} aria-hidden="true" /><span className="hidden sm:inline">News</span>
-                    </Link>
                     <button onClick={signOut} className="inline-flex items-center gap-2 rounded-xl border border-[#e5e9e5] px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:border-[#cbd8ce] hover:bg-[#f8faf8]">
                       <LogOut size={16} aria-hidden="true" /><span className="hidden sm:inline">Sign out</span>
                     </button>
@@ -1041,7 +2111,6 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       value={selectedSchoolId}
                       onChange={(event) => {
                         setSelectedSchoolId(event.target.value);
-                        setStudentPage(0);
                       }}
                       className="max-w-[190px] rounded-xl border border-[#dbe5dd] bg-white px-3 py-2 text-sm font-semibold text-[#29483a] outline-none transition focus:border-[#56836b] focus:ring-2 focus:ring-[#56836b]/15"
                     >
@@ -1054,9 +2123,6 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                   <Link href="/" aria-label="Return to public site" className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:bg-[#f1f6f2]">
                     <ArrowLeft size={16} aria-hidden="true" /><span className="hidden sm:inline">Public site</span>
                   </Link>
-                  <Link href="/admin" className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#426650] transition hover:bg-[#f1f6f2]">
-                    <Newspaper size={16} aria-hidden="true" /><span className="hidden sm:inline">News</span>
-                  </Link>
                   <button onClick={signOut} className="inline-flex items-center gap-2 rounded-xl border border-[#e5e9e5] px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:border-[#cbd8ce] hover:bg-[#f8faf8]">
                     <LogOut size={16} aria-hidden="true" /><span className="hidden sm:inline">Sign out</span>
                   </button>
@@ -1064,22 +2130,22 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               </div>
               <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#dfe5df] pb-5">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-[.18em] text-[#56836b]">Organization management</p>
+                  {!isSuperadminWingsView && <p className="text-xs font-bold uppercase tracking-[.18em] text-[#56836b]">Organization management</p>}
                   <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#17382f] sm:text-4xl">
-                    {{ overview: "Overview & finance", students: "Students", admissions: "Admissions & payments", schools: "School operations", accounts: "Admins & fee setup", programs: "Wings & commerce" }[superadminSection]}
+                    {{ overview: "Dashboards", students: "Students", admissions: "Transactions", schools: "School operations", admins: "Admins", "fee-setup": "Fee setup", wings: "Wings", "e-commerce": "E-commerce", news: "News" }[superadminSection]}
                   </h1>
-                  <p className="mt-2 text-sm text-[#6c7e73]">
+                  {!isSuperadminWingsView && <p className="mt-2 text-sm text-[#6c7e73]">
                     {selectedSchoolId ? schoolsById.get(selectedSchoolId) ?? "Selected school" : "All schools"}
                     {" · "}wing and commerce activity remains separately scoped
-                  </p>
+                  </p>}
                 </div>
-                <div className="flex items-center gap-2 rounded-full border border-[#dbe5dd] bg-white px-3.5 py-2 text-xs font-semibold text-[#426650] shadow-sm">
+                {!isSuperadminWingsView && <div className="flex items-center gap-2 rounded-full border border-[#dbe5dd] bg-white px-3.5 py-2 text-xs font-semibold text-[#426650] shadow-sm">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" /> Secure administrator session
-                </div>
+                </div>}
               </div>
               </>
             )}
-        <ActionMessage error={messageIsError}>{message}</ActionMessage>
+        {(!isSuperadminWingsView || messageIsError) && <ActionMessage error={messageIsError}>{message}</ActionMessage>}
         {loading ? (
           <p className="mt-10 text-sm text-ink/60">Loading your authorized records…</p>
         ) : (
@@ -1368,7 +2434,159 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     ? ["applications", "fee-payments"].includes(schoolAdminSection)
                     : true) && (
                   <>
-                <div className="grid gap-6 xl:grid-cols-2">
+                {isSchoolAdmin && schoolAdminSection === "fee-payments" ? (
+                  <div className="overflow-x-auto rounded-2xl border border-[#e1e8e2] bg-white shadow-sm">
+                    <table className="w-full min-w-[1050px] border-collapse text-left text-sm">
+                      <thead className="bg-[#f5f7f3] text-xs uppercase tracking-wide text-[#607166]">
+                        <tr>
+                          <th className="px-4 py-4">Date</th>
+                          <th className="px-4 py-4">Full name</th>
+                          <th className="px-4 py-4">Class</th>
+                          <th className="px-4 py-4">Section</th>
+                          <th className="px-4 py-4">Roll number</th>
+                          <th className="px-4 py-4">Fee amount</th>
+                          <th className="px-4 py-4">Payment mode</th>
+                          <th className="px-4 py-4">Approval</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#edf0ed]">
+                        {schoolFeePayments.map((payment) => {
+                          const student = studentById.get(value(payment, "student_id"));
+                          const section = classById.get(value(student ?? {}, "class_section_id"));
+                          const status = value(payment, "status");
+                          const method = value(payment, "method");
+                          return (
+                            <tr key={value(payment, "id")} className="align-top">
+                              <td className="whitespace-nowrap px-4 py-4 text-[#52645a]">{textDate(value(payment, "payment_date"))}</td>
+                              <td className="px-4 py-4 font-semibold text-[#1d2821]">{value(student ?? {}, "full_name") || "Student"}</td>
+                              <td className="px-4 py-4 text-[#35463a]">{value(section ?? {}, "class_name") || "—"}</td>
+                              <td className="px-4 py-4 text-[#35463a]">{value(section ?? {}, "section_name") || "—"}</td>
+                              <td className="px-4 py-4 text-[#35463a]">{value(student ?? {}, "roll_number") || "—"}</td>
+                              <td className="whitespace-nowrap px-4 py-4 font-semibold text-[#1d2821]">{money(payment.amount)}</td>
+                              <td className="px-4 py-4 font-medium uppercase text-[#35463a]">{method || "—"}</td>
+                              <td className="px-4 py-4">
+                                <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${status === "approved" ? "bg-[#eef3eb] text-[#426650]" : status === "declined" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-800"}`}>
+                                  {status || "Pending"}
+                                </span>
+                                {status === "pending" && method === "cash" && (
+                                  <div className="mt-2 flex gap-2">
+                                    <button type="button" onClick={() => void decidePayment(payment, "approved")} disabled={busy} className="rounded-lg bg-[#287252] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50">Approve</button>
+                                    <button type="button" onClick={() => void decidePayment(payment, "declined")} disabled={busy} className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-bold text-red-800 disabled:opacity-50">Decline</button>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {!schoolFeePayments.length && (
+                          <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-[#748178]">No monthly or yearly fee payments found.</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : isSchoolAdmin && schoolAdminSection === "applications" ? (
+                  <div className="overflow-x-auto rounded-2xl border border-[#e1e8e2] bg-white shadow-sm">
+                    <table className="w-full min-w-[1050px] border-collapse text-left text-sm">
+                      <thead className="bg-[#f5f7f3] text-xs uppercase tracking-wide text-[#607166]">
+                        <tr>
+                          <th className="px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <span>Full name</span>
+                              <button type="button" aria-label="Filter by applicant name" aria-expanded={showApplicationNameFilter} onClick={() => setShowApplicationNameFilter((shown) => !shown)} className={`rounded-md p-1 transition ${showApplicationNameFilter || applicationNameFilter ? "bg-red-50 text-red-700" : "text-[#748178] hover:bg-white hover:text-[#35463a]"}`}>
+                                <Filter size={15} aria-hidden="true" />
+                              </button>
+                            </div>
+                            {showApplicationNameFilter && (
+                              <input autoFocus type="search" value={applicationNameFilter} onChange={(event) => setApplicationNameFilter(event.target.value)} placeholder="Filter names" className="mt-2 w-40 rounded-lg border border-[#dce4dd] bg-white px-2.5 py-2 text-xs font-normal normal-case tracking-normal text-[#35463a] outline-none focus:border-[#287252]" />
+                            )}
+                          </th>
+                          <th className="px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <span>Applied class</span>
+                              <button type="button" aria-label="Filter by applied class" aria-expanded={showApplicationClassFilter} onClick={() => setShowApplicationClassFilter((shown) => !shown)} className={`rounded-md p-1 transition ${showApplicationClassFilter || applicationClassFilter ? "bg-red-50 text-red-700" : "text-[#748178] hover:bg-white hover:text-[#35463a]"}`}>
+                                <Filter size={15} aria-hidden="true" />
+                              </button>
+                            </div>
+                            {showApplicationClassFilter && (
+                              <select value={applicationClassFilter} onChange={(event) => setApplicationClassFilter(event.target.value)} className="mt-2 w-40 rounded-lg border border-[#dce4dd] bg-white px-2.5 py-2 text-xs font-normal normal-case tracking-normal text-[#35463a] outline-none focus:border-[#287252]">
+                                <option value="">All classes</option>
+                                {applicationClassOptions.map((className) => <option key={className} value={className}>{className}</option>)}
+                              </select>
+                            )}
+                          </th>
+                          <th className="px-4 py-4">Payment mode</th>
+                          <th className="px-4 py-4">Assign section</th>
+                          <th className="px-4 py-4">Roll number</th>
+                          <th className="px-4 py-4">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#edf0ed]">
+                        {filteredAdmissions.map((admission) => {
+                          const admissionId = value(admission, "id");
+                          const admissionPayment = data.admissionPayments.find((payment) => value(payment, "admission_id") === admissionId);
+                          const isPending = value(admission, "status") === "pending";
+                          const approvedStudent = data.students.find((student) =>
+                            value(student, "school_id") === value(admission, "school_id")
+                            && value(student, "full_name").trim().toLowerCase() === value(admission, "applicant_name").trim().toLowerCase(),
+                          );
+                          const formId = `admission-review-${admissionId}`;
+                          const matchingSections = data.sections.filter((section) =>
+                            value(section, "school_id") === value(admission, "school_id")
+                            && matchesAdmissionClass(value(section, "class_name"), value(admission, "requested_class")),
+                          );
+                          return (
+                            <tr key={admissionId} className="align-top">
+                              <td className="px-4 py-4">
+                                <p className="font-bold text-[#1d2821]">{value(admission, "applicant_name")}</p>
+                                <p className="mt-1 text-xs text-[#748178]">{value(admission, "phone")}</p>
+                                <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold capitalize ${isPending ? "bg-amber-50 text-amber-800" : "bg-[#eef3eb] text-[#426650]"}`}>{value(admission, "status")}</span>
+                              </td>
+                              <td className="px-4 py-4 font-semibold text-[#35463a]">{value(admission, "requested_class")}</td>
+                              <td className="px-4 py-4">
+                                <p className="font-medium capitalize text-[#35463a]">{value(admissionPayment ?? {}, "method") || "Not recorded"}</p>
+                                <p className="mt-1 text-xs capitalize text-[#748178]">{value(admissionPayment ?? {}, "status") || "Not submitted"}</p>
+                              </td>
+                              <td className="px-4 py-4">
+                                {isPending ? (
+                                  <select form={formId} name="class_section_id" required defaultValue="" className="w-full rounded-lg border border-[#dce4dd] bg-white px-2.5 py-2 text-xs">
+                                    <option value="" disabled>Choose section</option>
+                                    {matchingSections.map((section) => <option key={value(section, "id")} value={value(section, "id")}>{sectionName(value(section, "id"))}</option>)}
+                                  </select>
+                                ) : <span className="text-[#52645a]">{approvedStudent ? sectionName(value(approvedStudent, "class_section_id")) : "—"}</span>}
+                              </td>
+                              <td className="px-4 py-4">
+                                {isPending ? (
+                                  <input form={formId} name="roll_number" required placeholder="Assign roll" className="w-28 rounded-lg border border-[#dce4dd] px-2.5 py-2 text-xs" />
+                                ) : <span className="text-[#52645a]">{value(approvedStudent ?? {}, "roll_number") || "—"}</span>}
+                              </td>
+                              <td className="px-4 py-4">
+                                <div className="flex flex-wrap gap-2">
+                                  {isPending && (
+                                    <>
+                                      <form id={formId} onSubmit={(event) => {
+                                        event.preventDefault();
+                                        void decideAdmission(admission, "approved", event.currentTarget);
+                                      }}>
+                                        <button type="submit" disabled={busy || !matchingSections.length} className="rounded-lg bg-[#287252] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Approve</button>
+                                      </form>
+                                      <button type="button" disabled={busy} onClick={() => void decideAdmission(admission, "declined")} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-800 disabled:opacity-50">Decline</button>
+                                    </>
+                                  )}
+                                  <button type="button" onClick={() => downloadAdmissionForm(admission)} className="inline-flex items-center gap-1.5 rounded-lg border border-[#dce4dd] px-3 py-2 text-xs font-bold text-[#35463a]">
+                                    <Download size={14} aria-hidden="true" /> Download application
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {!filteredAdmissions.length && (
+                          <tr><td colSpan={6} className="px-4 py-10 text-center text-sm text-[#748178]">{visibleAdmissions.length ? "No applications match these filters." : "No applications to display."}</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <div className="grid gap-6 xl:grid-cols-2">
                   {adminSectionVisible("admissions", "applications") && <Panel title="Admission applications" description="Review each application and its private documents, then assign a class/section and roll number.">
                     {visibleAdmissions.length ? <div className="space-y-4">{visibleAdmissions.map((admission) => {
                       const classXDetails = objectValue(admission.class_x_details);
@@ -1516,16 +2734,17 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     })}</div> : <Empty>No pending admission payments.</Empty>}
                   </Panel>}
                 </div>
+                }
                   </>
                 )}
                 {(isSuperadmin
                   ? superadminSection === "schools"
                   : isSchoolAdmin
-                    ? ["teachers-staff", "classes", "subjects", "timetable", "fee-payments", "dashboard", "students"].includes(schoolAdminSection)
+                    ? ["teachers-staff", "classes", "subjects", "timetable", "fee-payments", "dashboard", "students", "notifications", "rankers", "news"].includes(schoolAdminSection)
                     : true) && (
                   <>
-                <div className="grid gap-6 xl:grid-cols-2">
-                  {adminSectionVisible("schools", "teachers-staff") && <Panel title="Teacher accounts" description="Create teacher accounts here. New teachers remain inactive until a superadmin approves them.">
+                <div className={isSchoolAdmin && ["classes", "subjects"].includes(schoolAdminSection) ? "grid gap-6" : "grid gap-6 xl:grid-cols-2"}>
+                  {adminSectionVisible("schools", "teachers-staff") && <Panel title="Teacher accounts" description="Teacher accounts are enabled when the school administrator creates them.">
                     <form onSubmit={(event) => {
                       const form = new FormData(event.currentTarget);
                       event.preventDefault();
@@ -1547,44 +2766,44 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <FormInput label="Initial password" name="password" type="password" min="10" />
                       <FormInput label="Designation / subject" name="designation" />
                       <FormInput label="Monthly salary (₹)" name="salary" type="number" min="0" required={false} />
-                      <button disabled={busy} className="rounded-full bg-red-600 px-4 py-3 text-sm font-bold text-white sm:col-span-2">Create for approval</button>
+                      <button disabled={busy} className="rounded-full bg-red-600 px-4 py-3 text-sm font-bold text-white sm:col-span-2">Create teacher account</button>
                     </form>
                     <div className="mt-6 space-y-3">
                       {data.staff.filter((staff) => value(staff, "employment_type") === "teacher").map((staff) => {
                         const salary = data.compensation.find((row) => value(row, "staff_id") === value(staff, "id"));
                         return <div key={value(staff, "id")} className="flex flex-wrap items-center justify-between gap-3 border-t border-ink/10 pt-3 text-sm">
                           <div><p className="font-semibold text-ink">{value(staff, "full_name")} · {value(staff, "designation")}</p><p className="text-xs text-ink/50">{value(staff, "phone")} · {value(staff, "approval_status")} · {money(salary?.monthly_salary)}</p></div>
-                          <div className="flex gap-2">
-                            {isSuperadmin && value(staff, "approval_status") === "pending" && <button onClick={() => void apiAction("/api/management/teachers", "PATCH", { staffId: value(staff, "id"), decision: "approved" })} className="rounded-full bg-leaf px-3 py-2 text-xs font-bold text-white">Approve</button>}
-                            {isSuperadmin && value(staff, "approval_status") === "pending" && <button onClick={() => void apiAction("/api/management/teachers", "PATCH", { staffId: value(staff, "id"), decision: "declined" })} className="rounded-full border border-red-200 px-3 py-2 text-xs font-bold text-red-800">Decline</button>}
+                          <div className="flex items-center gap-2">
+                            {value(staff, "approval_status") === "pending" && <button onClick={() => void apiAction("/api/management/teachers", "PATCH", { staffId: value(staff, "id"), decision: "approved" })} className="rounded-full bg-leaf px-3 py-2 text-xs font-bold text-white">Approve</button>}
+                            {value(staff, "approval_status") === "pending" && <button onClick={() => void apiAction("/api/management/teachers", "PATCH", { staffId: value(staff, "id"), decision: "declined" })} className="rounded-full border border-red-200 px-3 py-2 text-xs font-bold text-red-800">Decline</button>}
+                            <details className="relative">
+                              <summary className="cursor-pointer list-none rounded-full border border-ink/15 px-3 py-2 text-xs font-bold">Edit teacher account</summary>
+                              <form onSubmit={(event) => {
+                                const form = new FormData(event.currentTarget);
+                                event.preventDefault();
+                                void apiAction("/api/management/teachers", "PATCH", {
+                                  action: "update",
+                                  staffId: value(staff, "id"),
+                                  fullName: form.get("full_name"),
+                                  phone: form.get("phone"),
+                                  email: form.get("email"),
+                                  designation: form.get("designation"),
+                                  salary: Number(form.get("salary")),
+                                  password: form.get("password"),
+                                });
+                                event.currentTarget.reset();
+                              }} className="absolute right-0 top-full z-20 mt-2 grid w-[min(34rem,90vw)] gap-3 rounded-xl border border-ink/10 bg-white p-3 shadow-xl sm:grid-cols-2">
+                                <FormInput label="Name" name="full_name" defaultValue={value(staff, "full_name")} />
+                                <FormInput label="Phone" name="phone" type="tel" defaultValue={value(staff, "phone")} />
+                                <FormInput label="Email" name="email" type="email" required={false} defaultValue={value(staff, "email")} />
+                                <FormInput label="Designation" name="designation" defaultValue={value(staff, "designation")} />
+                                <FormInput label="Monthly salary (₹)" name="salary" type="number" min="0" defaultValue={String(salary?.monthly_salary ?? 0)} />
+                                <FormInput label="Reset password (optional)" name="password" type="password" required={false} min="10" />
+                                <button disabled={busy} className="rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white sm:col-span-2">Save teacher changes</button>
+                              </form>
+                            </details>
                             {value(staff, "active") === "true" && <button onClick={() => void apiAction(`/api/management/teachers?staffId=${encodeURIComponent(value(staff, "id"))}`, "DELETE")} className="rounded-full border border-ink/15 px-3 py-2 text-xs font-bold">Deactivate</button>}
                           </div>
-                          <details className="w-full">
-                            <summary className="cursor-pointer text-xs font-bold text-leaf">Edit teacher account</summary>
-                            <form onSubmit={(event) => {
-                              const form = new FormData(event.currentTarget);
-                              event.preventDefault();
-                              void apiAction("/api/management/teachers", "PATCH", {
-                                action: "update",
-                                staffId: value(staff, "id"),
-                                fullName: form.get("full_name"),
-                                phone: form.get("phone"),
-                                email: form.get("email"),
-                                designation: form.get("designation"),
-                                salary: Number(form.get("salary")),
-                                password: form.get("password"),
-                              });
-                              event.currentTarget.reset();
-                            }} className="mt-3 grid gap-3 rounded-xl bg-[#f7f8f4] p-3 sm:grid-cols-2">
-                              <FormInput label="Name" name="full_name" defaultValue={value(staff, "full_name")} />
-                              <FormInput label="Phone" name="phone" type="tel" defaultValue={value(staff, "phone")} />
-                              <FormInput label="Email" name="email" type="email" required={false} defaultValue={value(staff, "email")} />
-                              <FormInput label="Designation" name="designation" defaultValue={value(staff, "designation")} />
-                              <FormInput label="Monthly salary (₹)" name="salary" type="number" min="0" defaultValue={String(salary?.monthly_salary ?? 0)} />
-                              <FormInput label="Reset password (optional)" name="password" type="password" required={false} min="10" />
-                              <button disabled={busy} className="rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white sm:col-span-2">Save teacher changes</button>
-                            </form>
-                          </details>
                         </div>;
                       })}
                     </div>
@@ -1621,12 +2840,85 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                                 <p className="font-semibold text-ink">{value(person, "full_name")} · {value(person, "designation")}</p>
                                 <p className="text-xs text-ink/55">{value(person, "phone")} · {value(person, "active") === "true" ? "Active" : "Inactive"} · {money(salary?.monthly_salary)}</p>
                               </div>
+                              <div className="flex items-center gap-2">
+                                <details className="relative">
+                                  <summary className="cursor-pointer list-none rounded-full border border-ink/15 px-3 py-2 text-xs font-bold">Edit staff</summary>
+                                  <form onSubmit={(event) => {
+                                    const form = new FormData(event.currentTarget);
+                                    event.preventDefault();
+                                    void apiAction("/api/management/teachers", "PATCH", {
+                                      action: "update",
+                                      staffId: value(person, "id"),
+                                      fullName: form.get("full_name"),
+                                      phone: form.get("phone"),
+                                      email: form.get("email"),
+                                      designation: form.get("designation"),
+                                      salary: Number(form.get("salary")),
+                                    });
+                                    event.currentTarget.reset();
+                                  }} className="absolute right-0 top-full z-20 mt-2 grid w-[min(34rem,90vw)] gap-3 rounded-xl border border-ink/10 bg-white p-3 shadow-xl sm:grid-cols-2">
+                                    <FormInput label="Name" name="full_name" defaultValue={value(person, "full_name")} />
+                                    <FormInput label="Phone" name="phone" type="tel" defaultValue={value(person, "phone")} />
+                                    <FormInput label="Email" name="email" type="email" required={false} defaultValue={value(person, "email")} />
+                                    <FormInput label="Designation" name="designation" defaultValue={value(person, "designation")} />
+                                    <FormInput label="Monthly salary (₹)" name="salary" type="number" min="0" defaultValue={String(salary?.monthly_salary ?? 0)} />
+                                    <button disabled={busy} className="rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white sm:col-span-2">Save staff changes</button>
+                                  </form>
+                                </details>
+                                {value(person, "active") === "true" && <button onClick={() => void apiAction(`/api/management/teachers?staffId=${encodeURIComponent(value(person, "id"))}`, "DELETE")} className="rounded-full border border-ink/15 px-3 py-2 text-xs font-bold">Deactivate</button>}
+                              </div>
                             </div>
                           );
                         })}
                       </div>
                     ) : <Empty>No staff members have been added.</Empty>}
                   </Panel>}
+                  {adminSectionVisible("schools", "teachers-staff") && <div className="xl:col-span-2">
+                    <Panel title="All teachers and staff" description="Complete roster for the assigned school, including inactive and pending accounts.">
+                      {data.staff.filter((person) => isSuperadmin || value(person, "school_id") === profile.school_id).length ? (
+                        <div className="overflow-x-auto rounded-xl border border-ink/10">
+                          <table className="w-full min-w-[900px] text-left text-sm">
+                            <thead className="bg-[#f5f7f3] text-xs uppercase tracking-wide text-ink/55">
+                              <tr>
+                                <th className="px-4 py-3">Name</th>
+                                <th className="px-4 py-3">Role</th>
+                                <th className="px-4 py-3">Phone</th>
+                                <th className="px-4 py-3">Email</th>
+                                <th className="px-4 py-3">Designation</th>
+                                <th className="px-4 py-3">Status</th>
+                                <th className="px-4 py-3">Monthly salary</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-ink/5">
+                              {data.staff
+                                .filter((person) => isSuperadmin || value(person, "school_id") === profile.school_id)
+                                .sort((left, right) => value(left, "full_name").localeCompare(value(right, "full_name")))
+                                .map((person) => {
+                                  const salary = data.compensation.find((row) => value(row, "staff_id") === value(person, "id"));
+                                  const approvalStatus = value(person, "approval_status");
+                                  const isActive = value(person, "active") === "true";
+                                  return (
+                                    <tr key={value(person, "id")}>
+                                      <td className="px-4 py-3 font-semibold text-ink">{value(person, "full_name")}</td>
+                                      <td className="px-4 py-3 capitalize text-ink/75">{value(person, "employment_type")}</td>
+                                      <td className="px-4 py-3 text-ink/75">{value(person, "phone") || "—"}</td>
+                                      <td className="px-4 py-3 text-ink/75">{value(person, "email") || "—"}</td>
+                                      <td className="px-4 py-3 text-ink/75">{value(person, "designation") || "—"}</td>
+                                      <td className="px-4 py-3">
+                                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${isActive ? "bg-[#eef3eb] text-[#426650]" : "bg-[#f3f3f3] text-[#626262]"}`}>
+                                          {isActive ? "Active" : "Inactive"}{approvalStatus && approvalStatus !== "approved" ? ` · ${approvalStatus}` : ""}
+                                        </span>
+                                      </td>
+                                      <td className="px-4 py-3 text-ink/75">{money(salary?.monthly_salary)}</td>
+                                    </tr>
+                                  );
+                                })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : <Empty>No teachers or staff accounts have been added to this school yet.</Empty>}
+                    </Panel>
+                  </div>}
                   {adminSectionVisible("schools", "classes") && <Panel title="Classes & sections">
                     <form onSubmit={(event) => void submitInsert(event, "class_sections", (form) => ({
                       school_id: profile.school_id ?? String(form.get("school_id") ?? ""),
@@ -1638,12 +2930,32 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <FormSelect label="Section" name="section_name" options={SCHOOL_SECTION_OPTIONS.map((item) => ({ value: item, label: item }))} />
                       <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Add section</button>
                     </form>
-                    <div className="mt-5 space-y-2 text-sm">{data.sections.filter((section) => isSuperadmin || value(section, "school_id") === profile.school_id).map((section) => (
-                      <div key={value(section, "id")} className="flex items-center justify-between rounded-lg bg-[#f7f8f4] px-3 py-2">
-                        <span>{schoolsById.get(value(section, "school_id"))} · {sectionName(value(section, "id"))}</span>
-                        <button onClick={() => void deleteRow("class_sections", value(section, "id"))} aria-label={`Delete ${sectionName(value(section, "id"))}`} className="text-red-700"><Trash2 size={15} /></button>
+                    {groupedClassSections.length ? (
+                      <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        {groupedClassSections.map((group) => (
+                          <div key={`${group.schoolId}:${group.className}`} className="rounded-xl border border-ink/10 bg-[#f7f8f4] p-4">
+                            <div className="mb-3 flex items-start justify-between gap-3">
+                              <div>
+                                <h3 className="font-bold text-ink">{group.className}</h3>
+                                {isSuperadmin && <p className="mt-1 text-xs text-ink/55">{schoolsById.get(group.schoolId) ?? group.schoolId}</p>}
+                              </div>
+                              <span className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-ink/60">{group.sections.length} {group.sections.length === 1 ? "section" : "sections"}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {group.sections
+                                .slice()
+                                .sort((left, right) => SCHOOL_SECTION_OPTIONS.indexOf(value(left, "section_name")) - SCHOOL_SECTION_OPTIONS.indexOf(value(right, "section_name")))
+                                .map((section) => (
+                                  <div key={value(section, "id")} className="inline-flex items-center gap-2 rounded-full border border-ink/10 bg-white py-1 pl-3 pr-2 text-sm">
+                                    <span>{value(section, "section_name")}</span>
+                                    <button onClick={() => void deleteRow("class_sections", value(section, "id"))} aria-label={`Delete ${sectionName(value(section, "id"))}`} className="text-red-700"><Trash2 size={14} /></button>
+                                  </div>
+                                ))}
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    ))}</div>
+                    ) : <div className="mt-5"><Empty>No classes or sections have been created yet.</Empty></div>}
                   </Panel>}
                   {adminSectionVisible("schools", "subjects") && <Panel title="Subjects">
                     <form onSubmit={(event) => void submitInsert(event, "subjects", (form) => {
@@ -1670,7 +2982,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     ) : <Empty>No subjects have been created for this school yet.</Empty>}
                   </Panel>}
                 </div>
-                <div className="grid gap-6 xl:grid-cols-2">
+                <div className={isSchoolAdmin && schoolAdminSection === "timetable" ? "grid gap-6" : "grid gap-6 xl:grid-cols-2"}>
                   {adminSectionVisible("schools", "timetable") && <Panel title="Weekly timetable" description="Assign a teacher, subject, class, weekday, and period.">
                     <label className="mb-4 block max-w-sm text-sm font-semibold text-ink">
                       Show class timetable
@@ -1739,7 +3051,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       </div>
                     ) : <Empty>{selectedTimetableSection ? "No periods are assigned to this class yet." : "Create a class section to start the timetable."}</Empty>}
                   </Panel>}
-                  {adminSectionVisible("schools", "fee-payments") && <Panel title="Create student fee invoice">
+                  {!isSchoolAdmin && !isSuperadmin && adminSectionVisible("schools", "fee-payments") && <Panel title="Create student fee invoice">
                     <form onSubmit={(event) => void submitInsert(event, "student_invoices", (form) => ({
                       student_id: String(form.get("student_id") ?? ""),
                       fee_type: String(form.get("fee_type") ?? "monthly"),
@@ -1764,8 +3076,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     ))}</div>
                   </Panel>}
                 </div>
-                <div className="grid gap-6 xl:grid-cols-2">
-                  {adminSectionVisible("schools", "dashboard") && <Panel title="School notifications">
+                <div className={isSchoolAdmin && schoolAdminSection === "notifications" ? "grid gap-6" : "grid gap-6 xl:grid-cols-2"}>
+                  {adminSectionVisible("schools", "notifications") && <Panel title="School notifications">
                     <form onSubmit={(event) => void submitInsert(event, "school_notifications", (form) => ({
                       school_id: profile.school_id ?? String(form.get("school_id") ?? ""),
                       title: String(form.get("title") ?? "").trim(),
@@ -1804,7 +3116,10 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       </details>
                     ))}</div>
                   </Panel>}
-                  {adminSectionVisible("schools", "fee-payments") && <Panel title="Record an expense">
+                  {isSchoolAdmin && schoolAdminSection === "rankers" && <Panel title="Rankers" description="Exam rankings can be shown here once results are recorded for students.">
+                    <Empty>No exam results or ranking records are available for this school yet.</Empty>
+                  </Panel>}
+                  {!isSchoolAdmin && !isSuperadmin && adminSectionVisible("schools", "fee-payments") && <Panel title="Record an expense">
                     <form onSubmit={(event) => void submitInsert(event, "expenses", (form) => ({
                       school_id: profile.role === "wing_admin" || profile.role === "commerce_admin" ? null : profile.school_id ?? String(form.get("school_id") ?? ""),
                       wing_id: profile.role === "wing_admin" || profile.role === "commerce_admin" ? profile.wing_id : null,
@@ -1830,7 +3145,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     ))}</div>
                   </Panel>}
                 </div>
-                {adminSectionVisible("schools", "students") && <Panel title="Upload private student documents" description="PDF files are stored in the private student-files bucket and signed for download.">
+                {!isSchoolAdmin && !isSuperadmin && adminSectionVisible("schools", "students") && <Panel title="Upload private student documents" description="PDF files are stored in the private student-files bucket and signed for download.">
                   <form onSubmit={uploadDocument} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                     <FormSelect label="Student" name="student_id" options={data.students.map((student) => ({ value: value(student, "id"), label: `${value(student, "student_code")} · ${value(student, "full_name")}` }))} />
                     <FormSelect label="Document type" name="document_type" options={["admit_card", "marksheet", "other"].map((item) => ({ value: item, label: item.replace("_", " ") }))} />
@@ -1844,109 +3159,136 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               </>
             )}
 
-            {((isSuperadmin && superadminSection === "students") || (isSchoolAdmin && schoolAdminSection === "students")) && (
-              <Panel title="Student records" description={isSchoolAdmin ? "Search and review current students at your assigned school." : "Search and review student records within the selected school scope."}>
-                <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-                  <label className="min-w-[220px] flex-1 text-sm font-semibold text-ink">
-                    Search students
-                    <input
-                      type="search"
-                      value={studentSearch}
-                      onChange={(event) => {
-                        setStudentSearch(event.target.value);
-                        setStudentPage(0);
-                      }}
-                      placeholder="Name, student ID, class, school, or phone"
-                      className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-leaf"
-                    />
-                  </label>
-                  <label className="text-sm font-semibold text-ink">
-                    Sort by
-                    <select
-                      value={studentSort}
-                      onChange={(event) => {
-                        const nextSort = event.target.value;
-                        if (nextSort === "name" || nextSort === "school" || nextSort === "class") {
-                          setStudentSort(nextSort);
-                        }
-                        setStudentPage(0);
-                      }}
-                      className="mt-2 block rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-leaf"
-                    >
-                      <option value="name">Student name</option>
-                      <option value="school">School</option>
-                      <option value="class">Class</option>
-                    </select>
-                  </label>
-                </div>
-                {pageStudents.length ? (
-                  <>
-                    <div className="overflow-x-auto rounded-xl border border-ink/10">
-                      <table className="w-full min-w-[860px] text-left text-sm">
-                        <thead className="bg-[#f5f7f3] text-xs uppercase tracking-wide text-ink/55">
-                          <tr>
-                            <th className="px-4 py-3">Student</th>
-                            <th className="px-4 py-3">School</th>
-                            <th className="px-4 py-3">Class / section</th>
-                            <th className="px-4 py-3">Roll</th>
-                            <th className="px-4 py-3">Guardian / contact</th>
-                            <th className="px-4 py-3">Status</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-ink/5">
-                          {pageStudents.map((student) => (
-                            <tr key={value(student, "id")} className="bg-white">
-                              <td className="px-4 py-3">
-                                <p className="font-semibold text-ink">{value(student, "full_name")}</p>
-                                <p className="mt-0.5 text-xs text-ink/50">{value(student, "student_code")}</p>
+            {isSchoolAdmin && schoolAdminSection === "students" ? (
+              <div className="overflow-x-auto rounded-2xl border border-[#e1e8e2] bg-white shadow-sm">
+                <table className="w-full min-w-[2200px] border-collapse text-left text-xs">
+                  <thead className="bg-[#f5f7f3] text-[#607166]">
+                    <tr>
+                      {schoolAdminStudentColumns.map(({ id, label }) => (
+                        <th key={id} className="px-3 py-3 align-top">
+                          <div className="flex items-center gap-1.5 whitespace-nowrap font-bold uppercase tracking-wide">
+                            <span>{label}</span>
+                            <button
+                              type="button"
+                              aria-label={`Filter by ${label}`}
+                              aria-expanded={Boolean(openStudentColumnFilters[id])}
+                              onClick={() => setOpenStudentColumnFilters((filters) => ({ ...filters, [id]: !filters[id] }))}
+                              className={`rounded-md p-1 transition ${openStudentColumnFilters[id] || studentColumnFilters[id] ? "bg-red-50 text-red-700" : "text-[#748178] hover:bg-white hover:text-[#35463a]"}`}
+                            >
+                              <Filter size={14} aria-hidden="true" />
+                            </button>
+                          </div>
+                          {openStudentColumnFilters[id] && (
+                            <input
+                              autoFocus={id === Object.keys(openStudentColumnFilters).find((key) => openStudentColumnFilters[key])}
+                              type="search"
+                              value={studentColumnFilters[id] ?? ""}
+                              onChange={(event) => setStudentColumnFilters((filters) => ({ ...filters, [id]: event.target.value }))}
+                              placeholder="Filter"
+                              className="mt-2 w-32 rounded-md border border-[#dce4dd] bg-white px-2 py-1.5 text-xs font-normal normal-case tracking-normal text-[#35463a] outline-none focus:border-[#287252]"
+                            />
+                          )}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#edf0ed]">
+                    {filteredApprovedStudents.map((student) => {
+                      const admission = studentAdmission(student);
+                      return (
+                        <tr key={value(student, "id")} className="align-top text-[#35463a]">
+                          {schoolAdminStudentColumns.map(({ id, getValue }) => {
+                            const fieldValue = getValue(student, admission);
+                            return (
+                              <td key={id} className="max-w-64 px-3 py-3">
+                                {id === "dob" && fieldValue ? textDate(fieldValue) : fieldValue || "—"}
                               </td>
-                              <td className="px-4 py-3 text-ink/75">{schoolsById.get(value(student, "school_id")) ?? "—"}</td>
-                              <td className="px-4 py-3 text-ink/75">{sectionName(value(student, "class_section_id"))}</td>
-                              <td className="px-4 py-3 text-ink/75">{value(student, "roll_number") || "—"}</td>
-                              <td className="px-4 py-3">
-                                <p className="font-medium text-ink/75">{value(student, "guardian_name") || "—"}</p>
-                                <p className="mt-0.5 text-xs text-ink/50">{value(student, "phone")}</p>
-                              </td>
-                              <td className="px-4 py-3">
-                                <span className="rounded-full bg-[#eef3eb] px-2.5 py-1 text-xs font-semibold capitalize text-[#426650]">{value(student, "status")}</span>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                      <p className="text-xs text-ink/55">
-                        {matchingStudents.length} matching loaded record{matchingStudents.length === 1 ? "" : "s"} · Page {studentPage + 1} of {studentPageCount}
-                      </p>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          disabled={studentPage === 0}
-                          onClick={() => setStudentPage((page) => Math.max(0, page - 1))}
-                          className="rounded-lg border border-ink/15 px-3 py-2 text-xs font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          Previous
-                        </button>
-                        <button
-                          type="button"
-                          disabled={studentPage + 1 >= studentPageCount}
-                          onClick={() => setStudentPage((page) => Math.min(studentPageCount - 1, page + 1))}
-                          className="rounded-lg border border-ink/15 px-3 py-2 text-xs font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          Next
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                ) : <Empty>No student records match this search and school selection.</Empty>}
-              </Panel>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                    {!filteredApprovedStudents.length && (
+                      <tr>
+                        <td colSpan={schoolAdminStudentColumns.length} className="px-4 py-10 text-center text-sm text-[#748178]">
+                          {approvedStudents.length ? "No students match these filters." : "No approved students found for this school."}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+                <p className="border-t border-[#edf0ed] px-4 py-3 text-xs text-[#748178]">
+                  Showing {filteredApprovedStudents.length} active student{filteredApprovedStudents.length === 1 ? "" : "s"}. Aadhaar is masked; only its last four digits are displayed.
+                </p>
+              </div>
+            ) : isSuperadmin && superadminSection === "students" && (
+              <div className="overflow-x-auto rounded-2xl border border-ink/10 bg-white shadow-sm">
+                <table className="w-full min-w-[2400px] text-left text-sm">
+                  <thead className="bg-[#f5f7f3] text-xs uppercase tracking-wide text-ink/55">
+                    <tr>
+                      {superadminStudentColumns.map(({ id, label }) => (
+                        <th key={id} className="px-3 py-3 align-top">
+                          <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            <span>{label}</span>
+                            <button
+                              type="button"
+                              aria-label={`Filter by ${label}`}
+                              aria-expanded={Boolean(openStudentColumnFilters[id])}
+                              onClick={() => setOpenStudentColumnFilters((filters) => ({ ...filters, [id]: !filters[id] }))}
+                              className={`rounded-md p-1 transition ${openStudentColumnFilters[id] || studentColumnFilters[id] ? "bg-[#e6eee8] text-[#287252]" : "text-[#748178] hover:bg-white hover:text-[#35463a]"}`}
+                            >
+                              <Filter size={14} aria-hidden="true" />
+                            </button>
+                          </div>
+                          {openStudentColumnFilters[id] && (
+                            <input
+                              autoFocus={id === Object.keys(openStudentColumnFilters).find((key) => openStudentColumnFilters[key])}
+                              type="search"
+                              value={studentColumnFilters[id] ?? ""}
+                              onChange={(event) => setStudentColumnFilters((filters) => ({ ...filters, [id]: event.target.value }))}
+                              placeholder="Filter"
+                              className="mt-2 w-32 rounded-md border border-[#dce4dd] bg-white px-2 py-1.5 text-xs font-normal normal-case tracking-normal text-[#35463a] outline-none focus:border-[#287252]"
+                            />
+                          )}
+                        </th>
+                      ))}
+                      <th className="px-3 py-3">Download</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-ink/5">
+                    {filteredSuperadminStudents.map((student) => {
+                      const admission = studentAdmission(student);
+                      return (
+                        <tr key={value(student, "id")} className="align-top bg-white text-ink/75">
+                          {superadminStudentColumns.map(({ id, getValue }) => {
+                            const fieldValue = getValue(student, admission);
+                            return <td key={id} className="max-w-64 px-3 py-3">{id === "dob" && fieldValue ? textDate(fieldValue) : fieldValue || "—"}</td>;
+                          })}
+                          <td className="px-3 py-3">
+                            <button
+                              type="button"
+                              onClick={() => downloadStudentRecord(student)}
+                              aria-label={`Download ${value(student, "full_name")} student record`}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 px-3 py-2 text-xs font-bold text-ink hover:bg-[#f5f7f3]"
+                            >
+                              <Download size={14} aria-hidden="true" /> Download
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {!filteredSuperadminStudents.length && (
+                      <tr><td colSpan={superadminStudentColumns.length + 1} className="px-4 py-10 text-center text-sm text-ink/60">{allData.students.length ? "No students match these filters." : "No students are recorded yet."}</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             )}
 
-            {isSuperadmin && superadminSection === "accounts" && (
+            {isSuperadmin && ["admins", "fee-setup"].includes(superadminSection) && (
               <>
-                <div className="grid gap-6 xl:grid-cols-2">
-                  <Panel title="Administrator accounts">
+                <div className="grid gap-6">
+                  {superadminSection === "admins" && <Panel title="Administrator accounts">
                     <form onSubmit={(event) => {
                       const form = new FormData(event.currentTarget);
                       event.preventDefault();
@@ -2006,97 +3348,333 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                         </details>
                       </div>
                     ))}</div>
-                  </Panel>
-                  <Panel title="Fee structures & breakdowns" description="Superadmins manage school and wing fee structures.">
-                    <form onSubmit={(event) => void submitInsert(event, "fee_structures", (form) => {
-                      const scope = String(form.get("scope") ?? "");
-                      return {
-                        school_id: scope === "school" ? String(form.get("school_id") ?? "") : null,
-                        wing_id: scope === "wing" ? String(form.get("wing_id") ?? "") : null,
-                        class_name: String(form.get("class_name") ?? "").trim() || null,
-                        fee_name: String(form.get("fee_name") ?? "").trim(),
-                        fee_type: String(form.get("fee_type") ?? "other"),
-                        amount: Number(form.get("amount")),
-                        academic_year: String(form.get("academic_year") ?? "").trim(),
-                        created_by: profile.id,
-                      };
-                    })} className="grid gap-3 sm:grid-cols-2">
-                      <FormSelect label="Fee applies to" name="scope" options={[{ value: "school", label: "School" }, { value: "wing", label: "Wing / initiative" }]} />
-                      <FormSelect label="School" name="school_id" required={false} options={data.schools.map((school) => ({ value: value(school, "id"), label: value(school, "name") }))} />
-                      <FormSelect label="Wing" name="wing_id" required={false} options={data.wings.map((wing) => ({ value: value(wing, "id"), label: value(wing, "name") }))} />
-                      <FormInput label="Class (optional)" name="class_name" required={false} />
-                      <FormInput label="Fee name" name="fee_name" />
-                      <FormSelect label="Fee type" name="fee_type" options={["admission", "monthly", "yearly", "exam", "other"].map((item) => ({ value: item, label: item }))} />
-                      <FormInput label="Amount (₹)" name="amount" type="number" min="0" />
-                      <FormInput label="Academic year" name="academic_year" placeholder="2026-27" />
-                      <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Add fee structure</button>
-                    </form>
-                    <form onSubmit={(event) => void submitInsert(event, "fee_breakdowns", (form) => ({
-                      fee_structure_id: String(form.get("fee_structure_id") ?? ""),
-                      label: String(form.get("label") ?? "").trim(),
-                      amount: Number(form.get("amount")),
-                      due_month: Number(form.get("due_month")),
-                      due_day: Number(form.get("due_day")),
-                    }))} className="mt-5 grid gap-3 sm:grid-cols-2">
-                      <FormSelect label="Fee structure" name="fee_structure_id" options={data.feeStructures.map((fee) => ({ value: value(fee, "id"), label: `${value(fee, "fee_name")} · ${money(fee.amount)}` }))} />
-                      <FormInput label="Breakdown label" name="label" placeholder="Tuition" />
-                      <FormInput label="Amount (₹)" name="amount" type="number" min="0" />
-                      <FormInput label="Due month (1-12)" name="due_month" type="number" min="1" />
-                      <FormInput label="Due day" name="due_day" type="number" min="1" />
-                      <button disabled={busy} className="rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white">Add breakdown</button>
-                    </form>
-                    <div className="mt-5 max-h-60 space-y-3 overflow-auto">{data.feeStructures.map((fee) => (
-                      <details key={value(fee, "id")} className="border-t border-ink/10 pt-2 text-sm">
-                        <summary className="flex cursor-pointer items-center justify-between gap-3">
-                          <span>{value(fee, "fee_name")} · {value(fee, "academic_year")} · {money(fee.amount)}</span>
-                          <span className="text-xs font-bold text-leaf">Edit</span>
-                        </summary>
-                        <form onSubmit={(event) => void submitUpdate(event, "fee_structures", value(fee, "id"), (form) => ({
-                          fee_name: String(form.get("fee_name") ?? "").trim(),
-                          fee_type: String(form.get("fee_type") ?? "other"),
-                          amount: Number(form.get("amount")),
-                          academic_year: String(form.get("academic_year") ?? "").trim(),
-                          active: form.get("active") === "on",
-                        }))} className="mt-3 grid gap-2 sm:grid-cols-2">
-                          <FormInput label="Fee name" name="fee_name" defaultValue={value(fee, "fee_name")} />
-                          <FormInput label="Academic year" name="academic_year" defaultValue={value(fee, "academic_year")} />
-                          <FormSelect label="Fee type" name="fee_type" defaultValue={value(fee, "fee_type")} options={["admission", "monthly", "yearly", "exam", "other"].map((item) => ({ value: item, label: item }))} />
-                          <FormInput label="Amount (₹)" name="amount" type="number" min="0" defaultValue={value(fee, "amount")} />
-                          <label className="flex items-center gap-2 text-xs font-semibold"><input name="active" type="checkbox" defaultChecked={value(fee, "active") === "true"} /> Active fee</label>
-                          <div className="flex gap-2">
-                            <button disabled={busy} className="rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white">Save</button>
-                            <button type="button" onClick={() => void deleteRow("fee_structures", value(fee, "id"))} className="rounded-full border border-red-200 px-4 py-2 text-xs font-bold text-red-800">Delete</button>
-                          </div>
-                        </form>
-                      </details>
-                    ))}</div>
-                    <h3 className="mt-5 font-bold text-ink">Fee breakdown lines</h3>
-                    <div className="mt-3 max-h-56 space-y-3 overflow-auto">{data.feeBreakdowns.map((line) => (
-                      <details key={value(line, "id")} className="border-t border-ink/10 pt-2 text-sm">
-                        <summary className="flex cursor-pointer items-center justify-between gap-3">
-                          <span>{value(line, "label")} · {money(line.amount)} · due {value(line, "due_month")}/{value(line, "due_day")}</span>
-                          <span className="text-xs font-bold text-leaf">Edit</span>
-                        </summary>
-                        <form onSubmit={(event) => void submitUpdate(event, "fee_breakdowns", value(line, "id"), (form) => ({
-                          label: String(form.get("label") ?? "").trim(),
-                          amount: Number(form.get("amount")),
-                          due_month: Number(form.get("due_month")),
-                          due_day: Number(form.get("due_day")),
-                        }))} className="mt-3 grid gap-2 sm:grid-cols-2">
-                          <FormInput label="Label" name="label" defaultValue={value(line, "label")} />
-                          <FormInput label="Amount (₹)" name="amount" type="number" min="0" defaultValue={value(line, "amount")} />
-                          <FormInput label="Due month" name="due_month" type="number" min="1" defaultValue={value(line, "due_month")} />
-                          <FormInput label="Due day" name="due_day" type="number" min="1" defaultValue={value(line, "due_day")} />
-                          <div className="flex gap-2">
-                            <button disabled={busy} className="rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white">Save</button>
-                            <button type="button" onClick={() => void deleteRow("fee_breakdowns", value(line, "id"))} className="rounded-full border border-red-200 px-4 py-2 text-xs font-bold text-red-800">Delete</button>
-                          </div>
-                        </form>
-                      </details>
-                    ))}</div>
-                  </Panel>
+                  </Panel>}
+                  {superadminSection === "fee-setup" && <Panel title="Fee setup" description="Choose a school or program wing. This filter only affects fee setup.">
+                    <label className="mb-5 block max-w-md text-sm font-semibold text-ink">
+                      School or wing
+                      <select
+                        value={feeSetupTarget}
+                        onChange={(event) => setFeeSetupTarget(event.target.value)}
+                        className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-leaf"
+                      >
+                        <option value="all-schools">All Schools</option>
+                        <optgroup label="Schools">
+                          {allData.schools.map((school) => (
+                            <option key={value(school, "id")} value={`school:${value(school, "id")}`}>{value(school, "name")}</option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Wings">
+                          {programWings.map((wing) => (
+                            <option key={value(wing, "id")} value={`wing:${value(wing, "id")}`}>{value(wing, "name")}</option>
+                          ))}
+                        </optgroup>
+                      </select>
+                    </label>
+                    {feeSetupTarget === "all-schools" || feeSetupTarget.startsWith("school:") ? (
+                      <>
+                    <p className="mb-4 text-sm text-ink/60">
+                      {feeSetupTarget === "all-schools"
+                        ? "Entered amounts are applied to all active schools. Leave a box blank to keep that fee unchanged."
+                        : `Set fees for ${value(allData.schools.find((school) => `school:${value(school, "id")}` === feeSetupTarget) ?? {}, "name")}. Leave a box blank to keep that fee unchanged.`}
+                      {" "}For Classes XI and XII, enter an admission fee and all three installments for each stream.
+                    </p>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[760px] text-left text-sm">
+                        <thead>
+                          <tr className="border-b border-ink/10 text-xs uppercase text-ink/55">
+                            <th className="px-3 py-3">Class</th>
+                            {SCHOOL_FEE_COLUMNS.map((column) => <th key={column.value} className="px-3 py-3">{column.label}</th>)}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {SCHOOL_FEE_CLASS_OPTIONS.map((className) => (
+                            <tr key={className} className="border-b border-ink/5">
+                              <th scope="row" className="px-3 py-3 font-semibold">{className}</th>
+                              {SCHOOL_FEE_COLUMNS.map((column) => (
+                                <td key={column.value} className="px-3 py-2">
+                                  <input
+                                    aria-label={`${className} ${column.label}`}
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={sharedSchoolFees[className]?.[column.value] ?? ""}
+                                    onChange={(event) => setSharedSchoolFees((current) => ({
+                                      ...current,
+                                      [className]: {
+                                        ...current[className],
+                                        [column.value]: event.target.value,
+                                      },
+                                    }))}
+                                    className="w-32 rounded-xl border border-ink/15 px-3 py-2 text-sm outline-none focus:border-leaf"
+                                  />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <h3 className="mt-8 font-bold text-ink">Classes XI and XII</h3>
+                    <p className="mb-3 mt-1 text-sm text-ink/60">The yearly fee is saved as the total of the three installment amounts.</p>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[760px] text-left text-sm">
+                        <thead>
+                          <tr className="border-b border-ink/10 text-xs uppercase text-ink/55">
+                            <th className="px-3 py-3">Class / stream</th>
+                            <th className="px-3 py-3">Admission fee</th>
+                            {SENIOR_INSTALLMENT_COLUMNS.map((column) => <th key={column.value} className="px-3 py-3">{column.label}</th>)}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {SENIOR_SCHOOL_FEE_CLASS_OPTIONS.map((className) => (
+                            <tr key={className} className="border-b border-ink/5">
+                              <th scope="row" className="px-3 py-3 font-semibold">{schoolFeeClassLabel(className)}</th>
+                              <td className="px-3 py-2">
+                                <input
+                                  aria-label={`${schoolFeeClassLabel(className)} admission fee`}
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={sharedSeniorSchoolFees[className]?.admission ?? ""}
+                                  onChange={(event) => setSharedSeniorSchoolFees((current) => ({
+                                    ...current,
+                                    [className]: { ...current[className], admission: event.target.value },
+                                  }))}
+                                  className="w-32 rounded-xl border border-ink/15 px-3 py-2 text-sm outline-none focus:border-leaf"
+                                />
+                              </td>
+                              {SENIOR_INSTALLMENT_COLUMNS.map((column) => (
+                                <td key={column.value} className="px-3 py-2">
+                                  <input
+                                    aria-label={`${schoolFeeClassLabel(className)} ${column.label}`}
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={sharedSeniorSchoolFees[className]?.[column.value] ?? ""}
+                                    onChange={(event) => setSharedSeniorSchoolFees((current) => ({
+                                      ...current,
+                                      [className]: {
+                                        ...current[className],
+                                        [column.value]: event.target.value,
+                                      },
+                                    }))}
+                                    className="w-32 rounded-xl border border-ink/15 px-3 py-2 text-sm outline-none focus:border-leaf"
+                                  />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void saveSharedSchoolFees()}
+                      className="mt-5 rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                    >
+                      {feeSetupTarget === "all-schools" ? "Save fees for all schools" : "Save fees for this school"}
+                    </button>
+                      </>
+                    ) : feeSetupTarget === "wing:sangeet-kala-academy" ? (
+                      <>
+                        <p className="mb-4 text-sm text-ink/60">Leave a box blank to keep that instrument fee unchanged.</p>
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[760px] text-left text-sm">
+                            <thead>
+                              <tr className="border-b border-ink/10 text-xs uppercase text-ink/55">
+                                <th className="px-3 py-3">Class</th>
+                                <th className="px-3 py-3">Instrument</th>
+                                {SANGEET_FEE_COLUMNS.map((column) => <th key={column.value} className="px-3 py-3">{column.label} (₹)</th>)}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {SANGEET_CLASS_OPTIONS.flatMap((className) =>
+                                SANGEET_INSTRUMENT_OPTIONS.map((instrument) => (
+                                  <tr key={`${className}-${instrument}`} className="border-b border-ink/5">
+                                    <th scope="row" className="px-3 py-3 font-semibold">{className}</th>
+                                    <td className="px-3 py-3">{instrument}</td>
+                                    {SANGEET_FEE_COLUMNS.map((column) => {
+                                      const key = sangeetFeeKey(className, instrument, column.value);
+                                      return (
+                                        <td key={column.value} className="px-3 py-2">
+                                          <input
+                                            aria-label={`${className} ${instrument} ${column.label}`}
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            value={sangeetFees[key] ?? ""}
+                                            onChange={(event) => setSangeetFees((current) => ({
+                                              ...current,
+                                              [key]: event.target.value,
+                                            }))}
+                                            className="w-32 rounded-xl border border-ink/15 px-3 py-2 text-sm outline-none focus:border-leaf"
+                                          />
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                )),
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void saveSangeetFees()}
+                          className="mt-5 rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                        >
+                          Save Sangeet Kala Academy fees
+                        </button>
+                      </>
+                    ) : feeSetupTarget === "wing:computer-education-center" ? (
+                      <>
+                        <p className="mb-4 text-sm text-ink/60">Enter admission and monthly fees for each course. Leave a box blank to keep that fee unchanged.</p>
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[760px] text-left text-sm">
+                            <thead>
+                              <tr className="border-b border-ink/10 text-xs uppercase text-ink/55">
+                                <th className="px-3 py-3">Course</th>
+                                {SANGEET_FEE_COLUMNS.map((column) => <th key={column.value} className="px-3 py-3">{column.label} (₹)</th>)}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {COMPUTER_EDUCATION_COURSE_OPTIONS.map((courseName) => (
+                                <tr key={courseName} className="border-b border-ink/5">
+                                  <th scope="row" className="px-3 py-3 font-semibold">{courseName}</th>
+                                  {SANGEET_FEE_COLUMNS.map((column) => (
+                                    <td key={column.value} className="px-3 py-2">
+                                      <input
+                                        aria-label={`${courseName} ${column.label}`}
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        value={computerEducationFees[courseName]?.[column.value] ?? ""}
+                                        onChange={(event) => setComputerEducationFees((current) => ({
+                                          ...current,
+                                          [courseName]: {
+                                            ...current[courseName],
+                                            [column.value]: event.target.value,
+                                          },
+                                        }))}
+                                        className="w-32 rounded-xl border border-ink/15 px-3 py-2 text-sm outline-none focus:border-leaf"
+                                      />
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void saveComputerEducationFees()}
+                          className="mt-5 rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                        >
+                          Save Computer Education Center fees
+                        </button>
+                      </>
+                    ) : feeSetupTarget === "wing:bokakhat-chitrakala-bidyalay" ? (
+                      <>
+                        <p className="mb-4 text-sm text-ink/60">Enter admission and monthly fees for each class. Leave a box blank to keep that fee unchanged.</p>
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[760px] text-left text-sm">
+                            <thead>
+                              <tr className="border-b border-ink/10 text-xs uppercase text-ink/55">
+                                <th className="px-3 py-3">Class</th>
+                                {SANGEET_FEE_COLUMNS.map((column) => <th key={column.value} className="px-3 py-3">{column.label} (₹)</th>)}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {CHITRAKALA_CLASS_OPTIONS.map((className) => (
+                                <tr key={className} className="border-b border-ink/5">
+                                  <th scope="row" className="px-3 py-3 font-semibold">{className}</th>
+                                  {SANGEET_FEE_COLUMNS.map((column) => (
+                                    <td key={column.value} className="px-3 py-2">
+                                      <input
+                                        aria-label={`${className} ${column.label}`}
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        value={chitrakalaFees[className]?.[column.value] ?? ""}
+                                        onChange={(event) => setChitrakalaFees((current) => ({
+                                          ...current,
+                                          [className]: {
+                                            ...current[className],
+                                            [column.value]: event.target.value,
+                                          },
+                                        }))}
+                                        className="w-32 rounded-xl border border-ink/15 px-3 py-2 text-sm outline-none focus:border-leaf"
+                                      />
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void saveChitrakalaFees()}
+                          className="mt-5 rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                        >
+                          Save Bokakhat Chitrakala Bidyalay fees
+                        </button>
+                      </>
+                    ) : feeSetupTarget === "wing:prayas-kabya-kanon" ? (
+                      <>
+                        <p className="mb-4 text-sm text-ink/60">Enter monthly fees for the listed classes. Leave a box blank to keep that class fee unchanged.</p>
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[560px] text-left text-sm">
+                            <thead>
+                              <tr className="border-b border-ink/10 text-xs uppercase text-ink/55">
+                                <th className="px-3 py-3">Class</th>
+                                <th className="px-3 py-3">Monthly Fee (₹)</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {KABYA_KANON_CLASS_OPTIONS.map((className) => (
+                                <tr key={className} className="border-b border-ink/5">
+                                  <th scope="row" className="px-3 py-3 font-semibold">{className}</th>
+                                  <td className="px-3 py-2">
+                                    <input
+                                      aria-label={`${className} monthly fee`}
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      value={kabyaKanonFees[className] ?? ""}
+                                      onChange={(event) => setKabyaKanonFees((current) => ({
+                                        ...current,
+                                        [className]: event.target.value,
+                                      }))}
+                                      className="w-36 rounded-xl border border-ink/15 px-3 py-2 text-sm outline-none focus:border-leaf"
+                                    />
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void saveKabyaKanonFees()}
+                          className="mt-5 rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                        >
+                          Save Prayas Kabya Kanon fees
+                        </button>
+                      </>
+                    ) : (
+                      <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink/70">
+                        The fee structure for {value(programWings.find((wing) => `wing:${value(wing, "id")}` === feeSetupTarget) ?? {}, "name")} will be added after its classes, categories, and fee columns are provided.
+                      </p>
+                    )}
+                  </Panel>}
                 </div>
-                <Panel title="Staff, schools, and salary overview">
+                {superadminSection === "admins" && <Panel title="Staff, schools, and salary overview">
                   {data.staff.length ? <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm">
                     <thead><tr className="border-b border-ink/10 text-xs uppercase text-ink/50"><th className="py-2">Name</th><th>School / wing</th><th>Role</th><th>Status</th><th>Monthly salary</th></tr></thead>
                     <tbody>{data.staff.map((staff) => {
@@ -2108,53 +3686,73 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       </tr>;
                     })}</tbody>
                   </table></div> : <Empty>No staff accounts have been added.</Empty>}
-                </Panel>
+                </Panel>}
               </>
             )}
 
-            {["wing_admin", "commerce_admin", "superadmin"].includes(profile.role) && (!isSuperadmin || superadminSection === "programs") && (
-              <div className="grid gap-6 xl:grid-cols-2">
-                <Panel title="Wing programs and commerce overview">
-                  <div className="grid grid-cols-2 gap-3">
-                    <Stat label="Orders" value={String(data.orders.length)} icon={CircleDollarSign} />
-                    <Stat label="Wing enrollments" value={String(data.wingEnrollments.length)} icon={Users} />
-                  </div>
-                  {data.orders.length ? <div className="mt-5 space-y-2 text-sm">{data.orders.map((order) => (
+            {(["wing_admin", "commerce_admin"].includes(profile.role)
+              || (isSuperadmin && superadminSection === "e-commerce")) && (
+              <div className={isSuperadmin ? "grid gap-6" : "grid gap-6 xl:grid-cols-2"}>
+                {isSuperadmin && superadminSection === "e-commerce" && (
+                  <Panel title="E-commerce portals analytics" description="All-time sales include paid orders only; net profit subtracts recorded expenses.">
+                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                      <Stat label="Total orders" value={totalCommerceOrders === null ? "—" : String(totalCommerceOrders)} icon={ClipboardList} />
+                      <Stat label="Total sale value" value={totalCommerceSales === null ? "—" : money(totalCommerceSales)} icon={Banknote} />
+                      <Stat label="Total expenses" value={totalCommerceExpenses === null ? "—" : money(totalCommerceExpenses)} icon={CircleDollarSign} />
+                      <Stat label="Net profit" value={totalCommerceNetProfit === null ? "—" : money(totalCommerceNetProfit)} icon={WalletCards} />
+                    </div>
+                    <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                      {commerceAnalytics.map((portal) => (
+                        <article key={portal.id} className="rounded-2xl border border-ink/10 bg-[#f7f8f4] p-4">
+                          <h3 className="font-bold text-ink">{portal.name}</h3>
+                          <dl className="mt-4 grid grid-cols-2 gap-3">
+                            <div>
+                              <dt className="text-xs text-ink/55">Total orders</dt>
+                              <dd className="mt-1 text-lg font-bold text-ink">{portal.orders === null ? "—" : portal.orders}</dd>
+                            </div>
+                            <div>
+                              <dt className="text-xs text-ink/55">Total sale value</dt>
+                              <dd className="mt-1 text-lg font-bold text-ink">{portal.sales === null ? "—" : money(portal.sales)}</dd>
+                            </div>
+                            <div>
+                              <dt className="text-xs text-ink/55">Total expenses</dt>
+                              <dd className="mt-1 text-lg font-bold text-ink">{portal.expenses === null ? "—" : money(portal.expenses)}</dd>
+                            </div>
+                            <div>
+                              <dt className="text-xs text-ink/55">Net profit</dt>
+                              <dd className="mt-1 text-lg font-bold text-ink">{portal.netProfit === null ? "—" : money(portal.netProfit)}</dd>
+                            </div>
+                          </dl>
+                        </article>
+                      ))}
+                      {!commerceAnalytics.length && <Empty>No active e-commerce portals are configured.</Empty>}
+                    </div>
+                  </Panel>
+                )}
+                <Panel title={isSuperadmin ? "Recent e-commerce orders" : "Wing programs and commerce overview"}>
+                  {!isSuperadmin && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <Stat label="Orders" value={String(data.orders.length)} icon={CircleDollarSign} />
+                      <Stat label="Wing enrollments" value={String(data.wingEnrollments.length)} icon={Users} />
+                    </div>
+                  )}
+                  {(!isSuperadmin || superadminSection === "e-commerce") && (data.orders.length ? <div className="mt-5 space-y-2 text-sm">{data.orders.map((order) => (
                     <div key={value(order, "id")} className="flex justify-between gap-3 border-t border-ink/10 pt-2">
                       <span>{value(order, "order_number")} · {value(order, "order_status")} · {value(order, "payment_status")}</span>
                       <strong>{money(order.total_amount)}</strong>
                     </div>
-                  ))}</div> : <Empty>No e-commerce orders have been recorded.</Empty>}
-                  {["superadmin", "wing_admin"].includes(profile.role) && (
+                  ))}</div> : <Empty>No e-commerce orders have been recorded.</Empty>)}
+                  {profile.role === "wing_admin" && (
                     <div className="mt-6 border-t border-ink/10 pt-5">
                       <h3 className="font-bold text-ink">Program student enrollment</h3>
-                      {profile.role === "superadmin" ? (
-                        <label className="mt-3 block text-sm font-semibold text-ink">
-                          Program
-                          <select
-                            value={selectedWing}
-                            onChange={(event) => setSelectedWing(event.target.value)}
-                            className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm"
-                          >
-                            <option value="">Select…</option>
-                            {programWings.map((wing) => (
-                              <option key={value(wing, "id")} value={value(wing, "id")}>{value(wing, "name")}</option>
-                            ))}
-                          </select>
-                        </label>
-                      ) : (
-                        <p className="mt-2 text-sm text-ink/60">
-                          {value(data.wings.find((wing) => value(wing, "id") === selectedWing) ?? {}, "name")}
-                        </p>
-                      )}
+                      <p className="mt-2 text-sm text-ink/60">
+                        {value(data.wings.find((wing) => value(wing, "id") === selectedWing) ?? {}, "name")}
+                      </p>
                       <form onSubmit={(event) => void submitInsert(event, "wing_enrollments", (form) => ({
                         wing_id: profile.wing_id ?? String(form.get("wing_id") ?? ""),
                         student_id: String(form.get("student_id") ?? ""),
                         status: "active",
                       }))} className="mt-4 grid gap-3 sm:grid-cols-2">
-                        {profile.role === "superadmin" && (
-                          <input type="hidden" name="wing_id" value={selectedWing} />
-                        )}
                         <FormSelect
                           label="Active student"
                           name="student_id"
@@ -2199,14 +3797,14 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     </div>
                   )}
                 </Panel>
-                <Panel title="Recent school attendance">
+                {!isSuperadmin && <Panel title="Recent school attendance">
                   {data.attendance.length ? <div className="max-h-72 space-y-2 overflow-auto text-sm">{data.attendance.map((item) => (
                     <div key={value(item, "id")} className="flex justify-between gap-3 border-t border-ink/10 pt-2">
                       <span>{value(studentById.get(value(item, "student_id")) ?? {}, "full_name")} · {sectionName(value(studentById.get(value(item, "student_id")) ?? {}, "class_section_id"))}</span>
                       <span>{textDate(value(item, "attendance_date"))} · {value(item, "status")}</span>
                     </div>
                   ))}</div> : <Empty>No attendance entries yet.</Empty>}
-                </Panel>
+                </Panel>}
               </div>
             )}
 
@@ -2231,19 +3829,62 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               </Panel>
             )}
 
-            {profile.role === "superadmin" && superadminSection === "programs" && (
-              <Panel title="Platform actions" description="Use the school and wing selectors above for scoped administration.">
-                <div className="flex flex-wrap gap-3">
-                  <Link href="/admin" className="rounded-full bg-ink px-5 py-3 text-sm font-bold text-white">Manage organization news</Link>
-                  <a href="#admin" onClick={(event) => event.preventDefault()} className="rounded-full border border-ink/15 px-5 py-3 text-sm font-bold text-ink">All school dashboards are included above</a>
+            {isSuperadminWingsView && (
+              <div className="space-y-6">
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  <Stat label="Program wings" value={String(programWings.length)} icon={Network} />
+                  <Stat label="Active enrollments" value={String(activeProgramEnrollments.length)} icon={Users} />
+                  <Stat label="Unique participants" value={String(activeProgramStudents.size)} icon={GraduationCap} />
+                  <Stat label="Active fee entries" value={String(activeProgramFeeEntries.length)} icon={WalletCards} />
                 </div>
-              </Panel>
+                <Panel title="Wings analytics" description="Enrollment, fee setup, paid-order collections, and recorded expenses by program wing.">
+                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    {wingAnalytics.map((wing) => (
+                      <article key={wing.id} className="rounded-2xl border border-ink/10 bg-[#f7f8f4] p-4">
+                        <h3 className="font-bold text-ink">{wing.name}</h3>
+                        <dl className="mt-4 grid grid-cols-2 gap-3">
+                          <div>
+                            <dt className="text-xs text-ink/55">Active enrollments</dt>
+                            <dd className="mt-1 text-xl font-bold text-ink">{wing.activeEnrollmentCount}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-xs text-ink/55">Total enrollments</dt>
+                            <dd className="mt-1 text-xl font-bold text-ink">{wing.enrollmentCount}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-xs text-ink/55">Participants</dt>
+                            <dd className="mt-1 text-xl font-bold text-ink">{wing.activeStudentCount}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-xs text-ink/55">Fee classes / courses</dt>
+                            <dd className="mt-1 text-xl font-bold text-ink">{wing.classCount}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-xs text-ink/55">Total collection</dt>
+                            <dd className="mt-1 text-lg font-bold text-ink">{wing.totalCollection}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-xs text-ink/55">Total expense</dt>
+                            <dd className="mt-1 text-lg font-bold text-ink">{wing.totalExpense}</dd>
+                          </div>
+                        </dl>
+                        <p className="mt-3 border-t border-ink/10 pt-3 text-xs text-ink/55">
+                          {wing.feeEntryCount} active fee entries
+                        </p>
+                      </article>
+                    ))}
+                  </div>
+                </Panel>
+              </div>
             )}
 
-            <ActionMessage error={messageIsError}>{message}</ActionMessage>
-            <div className="border-t border-ink/10 pt-4 text-xs text-ink/45">
+            {(isSchoolAdmin && schoolAdminSection === "news" || isSuperadmin && superadminSection === "news") && <NewsAdministration embedded />}
+
+            {!isSuperadminWingsView && <ActionMessage error={messageIsError}>{message}</ActionMessage>}
+            {!(isSchoolAdmin && ["applications", "fee-payments", "news"].includes(schoolAdminSection))
+              && !(isSuperadmin && ["students", "schools", "wings", "news"].includes(superadminSection)) && <div className="border-t border-ink/10 pt-4 text-xs text-ink/45">
               <span className="inline-flex items-center gap-2"><ClipboardCheck size={14} /> Private records are filtered by your PACB role and school scope.</span>
-            </div>
+            </div>}
           </div>
         )}
           </section>

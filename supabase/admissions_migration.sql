@@ -48,7 +48,7 @@ create table if not exists public.admission_payments (
   fee_structure_id uuid not null references public.fee_structures(id),
   payment_id uuid unique references public.payments(id),
   amount numeric(12,2) not null check (amount > 0),
-  method text not null check (method in ('gpay', 'paytm', 'phonepe', 'cash')),
+  method text not null check (method in ('gpay', 'paytm', 'phonepe', 'razorpay', 'cash')),
   reference_number text,
   proof_path text,
   status text not null default 'pending' check (status in ('pending', 'approved', 'declined')),
@@ -57,6 +57,11 @@ create table if not exists public.admission_payments (
   review_note text,
   created_at timestamptz not null default now()
 );
+
+alter table public.admission_payments
+  drop constraint if exists admission_payments_method_check,
+  add constraint admission_payments_method_check
+    check (method in ('gpay', 'paytm', 'phonepe', 'razorpay', 'cash'));
 
 create table if not exists public.admission_submission_attempts (
   id bigint generated always as identity primary key,

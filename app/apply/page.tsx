@@ -185,6 +185,14 @@ export default function ApplyPage() {
       setMessage("Choose the Science language and one optional subject.");
       return;
     }
+    if (fee && fee.amount > 0 && paymentMethod === "razorpay") {
+      setMessage("Razorpay checkout is not available yet. Choose cash or try again later.");
+      return;
+    }
+    if (fee && fee.amount > 0 && paymentMethod !== "cash") {
+      setMessage("Choose cash to continue. Razorpay checkout is not available yet.");
+      return;
+    }
     if (!supabase) {
       setMessage("Applications are unavailable until Supabase is configured.");
       return;
@@ -204,11 +212,6 @@ export default function ApplyPage() {
       }
       localUploads.push({ documentType, file });
     }
-    const proofFile = form.get("payment_proof");
-    if (proofFile instanceof File && proofFile.size > 0) {
-      localUploads.push({ documentType: "payment_proof", file: proofFile });
-    }
-
     setBusy(true);
     setMessage("");
     let uploadSession = "";
@@ -525,10 +528,12 @@ export default function ApplyPage() {
                 </>
               )}
 
-              {selectedClass && schoolId && (
-                <>
-                  <SectionTitle>Admission fee</SectionTitle>
-                  {feeLoading ? (
+              <SectionTitle>Admission fee and payment</SectionTitle>
+              {!selectedClass || !schoolId ? (
+                <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink sm:col-span-2">
+                  Select a school and admission class to see the fee amount and payment options.
+                </p>
+              ) : feeLoading ? (
                     <p className="text-sm text-ink/60 sm:col-span-2">Checking the configured admission fee…</p>
                   ) : feeError ? (
                     <p role="alert" className="text-sm text-red-800 sm:col-span-2">{feeError}</p>
@@ -548,21 +553,18 @@ export default function ApplyPage() {
                           className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-4 py-3 outline-none focus:border-leaf"
                         >
                           <option value="" disabled>Select…</option>
-                          <option value="gpay">GPay</option>
-                          <option value="paytm">Paytm</option>
-                          <option value="phonepe">PhonePe</option>
+                          <option value="razorpay">Razorpay</option>
                           <option value="cash">Cash</option>
                         </select>
                       </label>
-                      {paymentMethod && paymentMethod !== "cash" && (
-                        <>
-                          <TextField label="UPI transaction reference number" name="reference_number" maxLength={100} />
-                          <TextField label="Payment proof (optional)" name="payment_proof" type="file" required={false} accept=".pdf,image/jpeg,image/png" />
-                        </>
+                      {paymentMethod === "razorpay" && (
+                        <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+                          Razorpay checkout is not enabled yet. Choose cash to submit your application; the school will confirm the payment.
+                        </p>
                       )}
                       {paymentMethod === "cash" && (
                         <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink">
-                          Cash payment will remain pending until confirmed by the school office.
+                          Pay the fee at the school office. You can submit this application now; the payment will remain pending until confirmed by the school.
                         </p>
                       )}
                     </>
@@ -575,8 +577,6 @@ export default function ApplyPage() {
                       Admission fee: Not configured for this class. You can still submit your application; contact the school office for fee details.
                     </p>
                   )}
-                </>
-              )}
 
               <SectionTitle>Confirmation</SectionTitle>
               <label className="flex items-start gap-3 text-sm leading-6 text-ink sm:col-span-2">
@@ -588,10 +588,10 @@ export default function ApplyPage() {
               </p>
               {message && <p role="alert" className="text-sm text-red-800 sm:col-span-2">{message}</p>}
               <button
-                disabled={busy || !schools.length || feeLoading || Boolean(feeError)}
+                disabled={busy || !schools.length || feeLoading || Boolean(feeError) || Boolean(fee && fee.amount > 0 && paymentMethod !== "cash")}
                 className="rounded-full bg-ink px-6 py-3.5 text-sm font-bold text-white hover:bg-leaf disabled:opacity-50 sm:col-span-2"
               >
-                {busy ? "Submitting…" : "Submit application"}
+                {busy ? "Submitting…" : paymentMethod === "razorpay" ? "Razorpay coming soon" : "Submit application"}
               </button>
             </form>
           )}

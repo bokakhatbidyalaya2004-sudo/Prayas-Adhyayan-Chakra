@@ -64,7 +64,7 @@ export const portals: Portal[] = [
     type: "school",
     description:
       "Located along the banks of the Dhansiri River in Rongagora, the school delivers comprehensive education to the local community.",
-    image: "/images/SCHOOLS/S3s.jpeg",
+    image: "/images/SCHOOLS/s2l.jpg",
     imageFit: "contain",
     detail:
       "Located in Rongagora along the Dhansiri River, Brahmaputra Jatiya Bidyalay serves the local community with comprehensive school education.",
