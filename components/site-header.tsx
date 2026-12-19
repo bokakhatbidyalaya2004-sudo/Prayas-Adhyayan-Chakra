@@ -5,24 +5,30 @@ import Link from "next/link";
 import {
   ArrowLeft,
   Bell,
+  BookOpen,
+  CalendarDays,
   CircleDollarSign,
   FilePlus2,
   Home,
   Info,
   Layers3,
   LogIn,
+  LogOut,
   Menu,
+  Music2,
   Palette,
   ReceiptText,
   School,
   ShoppingBag,
+  TrendingDown,
   X,
 } from "lucide-react";
 import { useState } from "react";
 
 type NavigationItem = {
   label: string;
-  href: string;
+  href?: string;
+  section?: string;
   Icon: typeof Home;
 };
 
@@ -58,27 +64,111 @@ function chitrakalaNavigation(): NavigationItem[] {
   ];
 }
 
+function chitrakalaAdminNavigation(): NavigationItem[] {
+  return [
+    { label: "Dashboard", section: "overview", Icon: Home },
+    { label: "Applications", section: "applications", Icon: FilePlus2 },
+    { label: "Students", section: "students", Icon: School },
+    { label: "Payments", section: "payments", Icon: CircleDollarSign },
+    { label: "Timetable", section: "timetable", Icon: CalendarDays },
+    { label: "Fee Structure", section: "fees", Icon: ReceiptText },
+    { label: "Expenses", section: "expenses", Icon: TrendingDown },
+    { label: "Artwork Gallery", section: "artworks", Icon: Palette },
+  ];
+}
+
+function sangeetNavigation(): NavigationItem[] {
+  return [
+    { label: "Home", href: "#sangeet-home", Icon: Home },
+    { label: "Admission", href: "#sangeet-admission", Icon: FilePlus2 },
+    { label: "Fee Structure", href: "#sangeet-fees", Icon: ReceiptText },
+    { label: "Gallery", href: "#sangeet-gallery", Icon: Music2 },
+    { label: "About Us", href: "#sangeet-about", Icon: Info },
+    { label: "Login", href: "/login", Icon: LogIn },
+  ];
+}
+
+function sangeetAdminNavigation(): NavigationItem[] {
+  return [
+    { label: "Dashboard", section: "overview", Icon: Home },
+    { label: "Applications", section: "applications", Icon: FilePlus2 },
+    { label: "Approved students", section: "students", Icon: School },
+    { label: "Fee payments", section: "payments", Icon: CircleDollarSign },
+    { label: "Timetable", section: "timetable", Icon: CalendarDays },
+    { label: "Music gallery", section: "gallery", Icon: Music2 },
+    { label: "Wing overview", section: "wing-overview", Icon: Layers3 },
+    { label: "Fee structure", section: "fees", Icon: ReceiptText },
+    { label: "Expenses", section: "expenses", Icon: TrendingDown },
+  ];
+}
+
+function kabyaKanonNavigation(): NavigationItem[] {
+  return [
+    { label: "Home", href: "#kabya-kanon-home", Icon: Home },
+    { label: "Admission", href: "#kabya-kanon-admission", Icon: FilePlus2 },
+    { label: "Fee Structure", href: "#kabya-kanon-fees", Icon: ReceiptText },
+    { label: "Literary Gallery", href: "#kabya-kanon-literature", Icon: BookOpen },
+    { label: "About Us", href: "#kabya-kanon-about", Icon: Info },
+    { label: "Login", href: "/login", Icon: LogIn },
+  ];
+}
+
+function kabyaKanonAdminNavigation(): NavigationItem[] {
+  return [
+    { label: "Dashboard", section: "overview", Icon: Home },
+    { label: "Applications", section: "applications", Icon: FilePlus2 },
+    { label: "Approved students", section: "students", Icon: School },
+    { label: "Fee payments", section: "payments", Icon: CircleDollarSign },
+    { label: "Timetable", section: "timetable", Icon: CalendarDays },
+    { label: "Literary gallery", section: "gallery", Icon: BookOpen },
+    { label: "Fee structure", section: "fees", Icon: ReceiptText },
+    { label: "Expenses", section: "expenses", Icon: TrendingDown },
+  ];
+}
+
 export function SiteHeader({
   schoolSlug,
   wingSlug,
   backLink,
+  adminMode = false,
+  adminSection,
+  onAdminNavigate,
+  onSignOut,
 }: {
   schoolSlug?: string;
   wingSlug?: string;
   backLink?: { href: string; label: string };
+  adminMode?: boolean;
+  adminSection?: string;
+  onAdminNavigate?: (section: string) => void;
+  onSignOut?: () => void | Promise<void>;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const isChitrakala = wingSlug === "bokakhat-chitrakala-bidyalay";
-  const compactNavigation = Boolean(schoolSlug || isChitrakala);
+  const isSangeet = wingSlug === "sangeet-kala-academy";
+  const isKabyaKanon = wingSlug === "prayas-kabya-kanon";
+  const compactNavigation = Boolean(schoolSlug || isChitrakala || isSangeet || isKabyaKanon);
   const compactNavigationText = isChitrakala
     ? "text-xs xl:gap-1.5 xl:px-1"
     : "text-xs xl:gap-1.5 xl:px-1 xl:text-[11px]";
   const navigation = schoolSlug
     ? schoolNavigation(schoolSlug)
     : isChitrakala
-      ? chitrakalaNavigation()
+      ? adminMode ? chitrakalaAdminNavigation() : chitrakalaNavigation()
+      : isSangeet
+        ? adminMode ? sangeetAdminNavigation() : sangeetNavigation()
+        : isKabyaKanon
+          ? adminMode ? kabyaKanonAdminNavigation() : kabyaKanonNavigation()
       : publicNavigation;
-  const homeHref = schoolSlug ? "#school-home" : isChitrakala ? "#chitrakala-home" : "/#home";
+  const homeHref = schoolSlug
+    ? "#school-home"
+    : isChitrakala
+      ? adminMode ? "#chitrakala-admin-overview" : "#chitrakala-home"
+      : isSangeet
+        ? adminMode ? "#sangeet-admin-overview" : "#sangeet-home"
+        : isKabyaKanon
+          ? adminMode ? "#kabya-kanon-admin-overview" : "#kabya-kanon-home"
+        : "/#home";
   const backNavigation = schoolSlug
     ? { href: "/#schools", label: "Back to schools" }
     : backLink;
@@ -120,21 +210,58 @@ export function SiteHeader({
         </button>
         <nav
           id="main-navigation"
-          aria-label={schoolSlug ? "School navigation" : isChitrakala ? "Chitrakala navigation" : "Main navigation"}
+          aria-label={schoolSlug ? "School navigation" : isChitrakala ? adminMode ? "Chitrakala admin navigation" : "Chitrakala navigation" : isSangeet ? adminMode ? "Sangeet admin navigation" : "Sangeet navigation" : isKabyaKanon ? adminMode ? "Kabya Kanon admin navigation" : "Kabya Kanon navigation" : "Main navigation"}
           className={`${menuOpen ? "flex" : "hidden"} absolute left-0 right-0 top-full z-40 max-h-[calc(100dvh-5rem)] flex-col gap-1 overflow-y-auto border-b border-ink/10 bg-cream px-5 py-3 text-sm font-semibold text-ink/75 shadow-card lg:static lg:max-h-none lg:overflow-visible lg:flex-row lg:items-center lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none ${compactNavigation ? "lg:flex lg:gap-1 xl:gap-1" : "lg:flex lg:gap-7"}`}
         >
-          {navigation.map(({ label, href, Icon }) => (
-            <Link
-              key={label}
-              href={href}
-              onClick={() => setMenuOpen(false)}
-              className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 transition hover:bg-white/70 hover:text-leaf lg:whitespace-nowrap lg:px-2 lg:py-2 lg:hover:bg-transparent ${compactNavigation ? compactNavigationText : "lg:px-0"}`}
+          {navigation.map(({ label, href, section, Icon }) => {
+            const className = `inline-flex items-center gap-2 rounded-lg px-3 py-2 transition hover:bg-white/70 hover:text-leaf lg:whitespace-nowrap lg:px-2 lg:py-2 lg:hover:bg-transparent ${compactNavigation ? compactNavigationText : "lg:px-0"}`;
+            if (adminMode && section) {
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onAdminNavigate?.(section);
+                  }}
+                  aria-current={adminSection === section ? "page" : undefined}
+                  className={`${className} ${adminSection === section ? "text-leaf" : "text-ink/75"}`}
+                >
+                  <Icon size={15} className="shrink-0" aria-hidden="true" />
+                  {label}
+                </button>
+              );
+            }
+            return (
+              <Link
+                key={label}
+                href={href ?? "/"}
+                onClick={() => {
+                  setMenuOpen(false);
+                  if (href === "#sangeet-admission") window.dispatchEvent(new Event("sangeet-admission-open"));
+                  if (href === "#kabya-kanon-admission") window.dispatchEvent(new Event("kabya-kanon-admission-open"));
+                }}
+                className={`${className} text-ink/75`}
+              >
+                <Icon size={15} className="shrink-0" aria-hidden="true" />
+                {label}
+              </Link>
+            );
+          })}
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                void onSignOut();
+              }}
+              className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-ink/75 transition hover:bg-white/70 hover:text-leaf"
             >
-              <Icon size={15} className="shrink-0" aria-hidden="true" />
-              {label}
-            </Link>
-          ))}
-          {!schoolSlug && !isChitrakala && (
+              <LogOut size={15} aria-hidden="true" />
+              Sign out
+            </button>
+          )}
+          {!schoolSlug && !isChitrakala && !isSangeet && !isKabyaKanon && (
             <Link
               href="/login"
               onClick={() => setMenuOpen(false)}
@@ -145,7 +272,7 @@ export function SiteHeader({
             </Link>
           )}
         </nav>
-        {!schoolSlug && !isChitrakala && (
+        {!schoolSlug && !isChitrakala && !isSangeet && !isKabyaKanon && (
           <Link href="/login" className="hidden items-center gap-2 whitespace-nowrap rounded-full bg-leaf px-4 py-2.5 text-xs font-bold text-white transition hover:bg-red-700 lg:inline-flex">
             <LogIn size={14} aria-hidden="true" />
             Portal login

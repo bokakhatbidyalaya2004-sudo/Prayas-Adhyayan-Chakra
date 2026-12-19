@@ -893,6 +893,7 @@ grant insert, update on public.staff_compensation to authenticated;
 grant all on public.profiles, public.schools, public.staff, public.staff_compensation to service_role;
 grant all on public.fee_structures, public.fee_breakdowns to service_role;
 grant all on public.class_sections, public.students, public.admissions to service_role;
+grant all on public.student_invoices to service_role;
 grant insert on public.admissions to anon, authenticated;
 grant select on public.admissions to authenticated;
 grant update on public.admissions to authenticated;

@@ -27,7 +27,7 @@ alter table public.students
     or (school_id is null and wing_id is not null and class_section_id is null and class_name is not null)
   );
 create index if not exists students_wing_status_idx on public.students (wing_id, status);
-grant select (wing_id, class_name) on public.students to authenticated;
+grant select (admission_id, date_of_birth, wing_id, class_name) on public.students to authenticated;
 
 alter table public.admission_payments
   alter column school_id drop not null,

@@ -8,9 +8,15 @@ import {
   monthlyLateFine,
   schoolCalendarDate,
 } from "@/lib/fees";
+import { chitrakalaClassForAcademicYear } from "@/lib/chitrakala-classes";
+import { sangeetClassProgression } from "@/lib/sangeet-classes";
+import { kabyaKanonClassProgression } from "@/lib/kabya-kanon-classes";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
 const PAYMENT_METHODS = ["cash"];
+const CHITRAKALA_WING_ID = "bokakhat-chitrakala-bidyalay";
+const SANGEET_WING_ID = "sangeet-kala-academy";
+const KABYA_KANON_WING_ID = "prayas-kabya-kanon";
 
 function academicYearLabel(startYear: number): string {
   return `${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
@@ -88,7 +94,7 @@ export async function POST(request: NextRequest) {
 
   const { data: student, error: studentError } = await service
     .from("students")
-    .select("id, school_id, wing_id, class_section_id, class_name, status, created_at")
+    .select("id, school_id, wing_id, class_section_id, class_name, instrument, status, created_at")
     .eq("id", profile.student_id)
     .eq("user_id", actor.id)
     .maybeSingle();
@@ -140,9 +146,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Your class is not assigned, so fees cannot be calculated." }, { status: 409 });
     }
     const seniorClass = isSeniorSchoolClass(className);
+    const isChitrakalaStudent = student.wing_id === CHITRAKALA_WING_ID;
+    const isSangeetStudent = student.wing_id === SANGEET_WING_ID;
+    const isKabyaKanonStudent = student.wing_id === KABYA_KANON_WING_ID;
+    const isProgramStudent = isChitrakalaStudent || isSangeetStudent || isKabyaKanonStudent;
     const today = schoolCalendarDate(new Date());
     const currentStartYear = today.month >= 4 ? today.year : today.year - 1;
     const admissionStartYear = academicStartYearForDate(schoolCalendarDate(new Date(student.created_at)).date);
+    let feeClassName = className;
     let feeType = "";
     let dueDate = "";
     let description = "";
@@ -159,23 +170,40 @@ export async function POST(request: NextRequest) {
       const startOfMonth = `${year}-${String(month).padStart(2, "0")}-01`;
       const academicYearStart = `${currentStartYear}-04-01`;
       const nextAcademicYearStart = `${currentStartYear + 1}-04-01`;
+      const scheduledAcademicStartYear = academicStartYearForDate(startOfMonth);
+      const scheduledProgramClass = isProgramStudent && scheduledAcademicStartYear !== null
+        ? isChitrakalaStudent
+          ? chitrakalaClassForAcademicYear(className, currentStartYear, scheduledAcademicStartYear)
+          : isSangeetStudent
+            ? sangeetClassProgression(className)[scheduledAcademicStartYear - currentStartYear] ?? null
+            : kabyaKanonClassProgression(className)[scheduledAcademicStartYear - currentStartYear] ?? null
+        : null;
+      const outsidePaymentWindow = isProgramStudent
+        ? scheduledAcademicStartYear === null
+          || scheduledAcademicStartYear < currentStartYear
+          || scheduledAcademicStartYear > currentStartYear + 1
+        : startOfMonth < academicYearStart || startOfMonth >= nextAcademicYearStart;
       const enrollmentDate = schoolCalendarDate(new Date(student.created_at)).date;
       const enrollmentParts = enrollmentDate.split("-").map(Number);
       const enrollmentMonth = `${enrollmentParts[0]}-${String(enrollmentParts[1]).padStart(2, "0")}-01`;
       if (
         month < 1
         || month > 12
-        || startOfMonth < academicYearStart
+        || outsidePaymentWindow
         || startOfMonth < enrollmentMonth
-        || startOfMonth >= nextAcademicYearStart
         || (student.wing_id && monthlyFeeDueDate(year, month) < enrollmentDate)
         || scheduledDay !== Number(monthlyFeeDueDate(year, month).slice(-2))
+        || (isProgramStudent && !scheduledProgramClass)
       ) {
         return NextResponse.json({ error: "That monthly fee period is not currently payable." }, { status: 400 });
       }
+      if (scheduledProgramClass) feeClassName = scheduledProgramClass;
       feeType = "monthly";
       dueDate = monthlyFeeDueDate(year, month);
     } else if (yearlyMatch) {
+      if (isKabyaKanonStudent) {
+        return NextResponse.json({ error: "Kabya Kanon has monthly fees only." }, { status: 400 });
+      }
       const dueYear = Number(yearlyMatch[1]);
       const expectedDueYear = marchAnnualFeeDueYear(today.year, today.month);
       if (dueYear !== expectedDueYear) {
@@ -203,14 +231,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "That fee is not available for your class." }, { status: 400 });
     }
 
-    const feeQuery = service
+    let feeQuery = service
       .from("fee_structures")
       .select("id, fee_name, amount, annual_fee_amount")
-      .eq("class_name", className)
+      .eq("class_name", feeClassName)
       .eq("fee_type", feeType)
       .eq("active", true)
       .order("academic_year", { ascending: false })
       .limit(1);
+    if (isSangeetStudent) {
+      if (!student.instrument) return NextResponse.json({ error: "Your instrument is not assigned, so fees cannot be calculated." }, { status: 409 });
+      feeQuery = feeQuery.eq("fee_name", student.instrument);
+    }
+    if (isKabyaKanonStudent) feeQuery = feeQuery.eq("fee_name", "Monthly fee");
     const { data: structure, error: structureError } = student.wing_id
       ? await feeQuery.eq("wing_id", student.wing_id).maybeSingle()
       : await feeQuery.eq("school_id", student.school_id).maybeSingle();
@@ -255,7 +288,9 @@ export async function POST(request: NextRequest) {
       description = `Yearly fee · ${label} · Academic year ${academicYear}`;
       scheduleReference = `fee-schedule|${scheduledFeeId}`;
     } else {
-      const academicYearStart = feeType === "yearly" ? Number(dueDate.slice(0, 4)) - 1 : currentStartYear;
+      const academicYearStart = feeType === "yearly"
+        ? Number(dueDate.slice(0, 4)) - 1
+        : academicStartYearForDate(dueDate) ?? currentStartYear;
       const academicYear = academicYearLabel(academicYearStart);
       description = feeDescription(structure.fee_name, feeType, dueDate, feeType === "yearly" ? academicYear : undefined);
       scheduleReference = `fee-schedule|${scheduledFeeId}`;
@@ -326,7 +361,12 @@ export async function POST(request: NextRequest) {
     const dueDateParts = /^(\d{4})-(\d{2})-\d{2}$/.exec(invoice.due_date);
     if (dueDateParts) {
       const invoiceStartYear = academicStartYearForDate(invoice.due_date);
-      if (invoiceStartYear !== null && invoiceStartYear > currentStartYear) {
+      const allowsNextProgramYear = invoice.fee_type === "monthly"
+        && student.wing_id !== null
+        && [CHITRAKALA_WING_ID, SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(student.wing_id)
+        && invoiceStartYear !== null
+        && invoiceStartYear <= currentStartYear + 1;
+      if (invoiceStartYear !== null && invoiceStartYear > currentStartYear && !allowsNextProgramYear) {
         return NextResponse.json({
           error: `This fee is payable when academic year ${academicYearLabel(invoiceStartYear)} begins.`,
         }, { status: 400 });

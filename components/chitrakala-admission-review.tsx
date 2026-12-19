@@ -35,7 +35,11 @@ function dateLabel(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-IN");
 }
 
-export function ChitrakalaAdmissionReview() {
+export function ChitrakalaAdmissionReview({
+  onAdmissionApproved,
+}: {
+  onAdmissionApproved: () => Promise<void>;
+}) {
   const supabase = createSupabaseBrowserClient();
   const [admissions, setAdmissions] = useState<Admission[]>([]);
   const [loading, setLoading] = useState(true);
@@ -64,7 +68,7 @@ export function ChitrakalaAdmissionReview() {
       });
       const result = await response.json() as { admissions?: Admission[]; error?: string };
       if (!response.ok) throw new Error(result.error ?? "Chitrakala admissions could not be loaded.");
-      setAdmissions(result.admissions ?? []);
+      setAdmissions((result.admissions ?? []).filter((admission) => admission.status !== "approved"));
       setError(false);
     } catch (loadError) {
       setMessage(loadError instanceof Error ? loadError.message : "Chitrakala admissions could not be loaded.");
@@ -101,6 +105,7 @@ export function ChitrakalaAdmissionReview() {
       const result = await response.json() as { error?: string; message?: string };
       if (!response.ok) throw new Error(result.error ?? "The admission review could not be saved.");
       setMessage(result.message ?? `Application ${decision}.`);
+      if (decision === "approved") await onAdmissionApproved();
       await loadAdmissions();
     } catch (actionError) {
       setMessage(actionError instanceof Error ? actionError.message : "The admission review could not be saved.");
@@ -113,10 +118,7 @@ export function ChitrakalaAdmissionReview() {
   return (
     <section className="rounded-3xl border border-ink/10 bg-white p-5 shadow-card sm:p-6">
       <div className="mb-5">
-        <h2 className="text-xl font-bold text-ink">Chitrakala admission review</h2>
-        <p className="mt-1 text-sm leading-6 text-ink/60">
-          Verify the cash admission fee. Approving it creates the student account and records the payment.
-        </p>
+        <h2 className="text-xl font-bold text-ink">Chitrakala applications</h2>
       </div>
       {message && (
         <p role={error ? "alert" : "status"} className={`mb-4 rounded-xl px-4 py-3 text-sm ${error ? "bg-red-50 text-red-800" : "bg-emerald-50 text-emerald-800"}`}>
@@ -171,7 +173,7 @@ export function ChitrakalaAdmissionReview() {
           ))}
         </div>
       ) : (
-        <p className="text-sm text-ink/55">No Chitrakala applications have been submitted.</p>
+        <p className="text-sm text-ink/55">No applications to review.</p>
       )}
     </section>
   );

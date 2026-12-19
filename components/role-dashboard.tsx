@@ -31,7 +31,17 @@ import {
 } from "lucide-react";
 import { matchesAdmissionClass } from "@/lib/admissions";
 import type { AdmissionPdfAttachment } from "@/lib/admission-pdf";
+import { CHITRAKALA_CLASS_OPTIONS, chitrakalaClassProgression } from "@/lib/chitrakala-classes";
+import { SANGEET_CLASS_OPTIONS, SANGEET_INSTRUMENT_OPTIONS, sangeetClassProgression } from "@/lib/sangeet-classes";
+import { KABYA_KANON_CLASS_OPTIONS, kabyaKanonClassProgression } from "@/lib/kabya-kanon-classes";
+import { ChitrakalaAdminDashboard } from "@/components/chitrakala-admin-dashboard";
+import { ChitrakalaStudentTimetable } from "@/components/chitrakala-student-timetable";
+import { SangeetKalaAdminDashboard } from "@/components/sangeet-kala-admin-dashboard";
+import { SangeetKalaStudentTimetable } from "@/components/sangeet-timetable";
+import { KabyaKanonAdminDashboard } from "@/components/kabya-kanon-admin-dashboard";
+import { KabyaKanonStudentTimetable } from "@/components/kabya-kanon-timetable";
 import {
+  MONTHLY_FEE_DUE_DAY,
   academicStartYearForDate,
   marchAnnualFeeDueDate,
   monthlyFeeDueDate,
@@ -39,8 +49,6 @@ import {
   schoolCalendarDate,
 } from "@/lib/fees";
 import NewsAdministration from "@/components/news-administration";
-import { ChitrakalaAdmissionReview } from "@/components/chitrakala-admission-review";
-import { ChitrakalaArtworkAdmin } from "@/components/chitrakala-artwork-admin";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 
 type Row = Record<string, unknown>;
@@ -95,6 +103,10 @@ const emptyData: DashboardData = {
   feeBreakdowns: [], orders: [], wingEnrollments: [], attendance: [],
 };
 
+const CHITRAKALA_WING_ID = "bokakhat-chitrakala-bidyalay";
+const SANGEET_WING_ID = "sangeet-kala-academy";
+const KABYA_KANON_WING_ID = "prayas-kabya-kanon";
+
 const roleTitles: Record<string, string> = {
   student: "Student account",
   teacher: "Teacher workspace",
@@ -114,18 +126,6 @@ const SENIOR_SCHOOL_FEE_CLASS_OPTIONS = [
   "XI-SCIENCE", "XI-ARTS", "XI-COMMERCE",
   "XII-SCIENCE", "XII-ARTS", "XII-COMMERCE",
 ];
-const SANGEET_CLASS_OPTIONS = [
-  "PP-I", "PP-II", "Prathama", "Madhyama Part-1", "Madhyama Part-2", "Visharad Part-1", "Visharad Part-2",
-];
-const KABYA_KANON_CLASS_OPTIONS = [
-  "PP-1", "PP-2", "PP-3", "Primary", "1st Year", "2nd Year", "3rd Year", "4th Year", "5th Year", "6th Year", "7th Year",
-];
-const CHITRAKALA_CLASS_OPTIONS = [
-  "MOTIVATION-I", "MOTIVATION-II", "MOTIVATION-III",
-  "PP-I", "PP-II", "PP-III",
-  "DIPLOMA-1st YEAR", "DIPLOMA-2nd YEAR", "DIPLOMA-3rd YEAR", "DIPLOMA-4th YEAR", "DIPLOMA-5th YEAR",
-  "CONDENCE-1st YEAR", "CONDENCE-2nd YEAR",
-];
 const COMPUTER_EDUCATION_COURSE_OPTIONS = [
   "WEB DEVELOPMENT",
   "DATA SCIENCE",
@@ -134,7 +134,6 @@ const COMPUTER_EDUCATION_COURSE_OPTIONS = [
   "APP DEVELOPMENT",
   "GAME DEVELOPMENT",
 ];
-const SANGEET_INSTRUMENT_OPTIONS = ["Tabla", "Vocal", "Violin", "Sattriya"];
 const SANGEET_FEE_COLUMNS = [
   { value: "admission", label: "Admission fee" },
   { value: "monthly", label: "Monthly fee" },
@@ -262,6 +261,19 @@ function schoolClassProgression(className: string): string[] {
   return gradeIndex >= 0 ? SCHOOL_FEE_CLASS_OPTIONS.slice(gradeIndex) : [className];
 }
 
+function studentClassProgression(className: string, scopeId: string, scopeColumn: "school_id" | "wing_id"): string[] {
+  if (scopeColumn === "wing_id" && scopeId === CHITRAKALA_WING_ID) {
+    return chitrakalaClassProgression(className);
+  }
+  if (scopeColumn === "wing_id" && scopeId === "sangeet-kala-academy") {
+    return sangeetClassProgression(className);
+  }
+  if (scopeColumn === "wing_id" && scopeId === KABYA_KANON_WING_ID) {
+    return kabyaKanonClassProgression(className);
+  }
+  return schoolClassProgression(className);
+}
+
 function feeScheduleReference(id: string): string {
   return `fee-schedule|${id}`;
 }
@@ -305,9 +317,20 @@ function scheduledFeesForStudent(
   payments: Row[],
   now: Date,
   enrollmentDate: string,
+  feeName?: string,
 ): ScheduledFee[] {
   const schoolToday = schoolCalendarDate(now);
   const currentAcademicStartYear = schoolToday.month >= 4 ? schoolToday.year : schoolToday.year - 1;
+  const nextMarchYear = schoolToday.month < 3
+    || (schoolToday.month === 3 && schoolToday.day <= MONTHLY_FEE_DUE_DAY)
+    ? schoolToday.year
+    : schoolToday.year + 1;
+  const programScheduleStart = scopeColumn === "wing_id" && [SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(scopeId)
+    ? new Date(nextMarchYear, 2, 1)
+    : null;
+  const programScheduleEnd = programScheduleStart
+    ? new Date(nextMarchYear + 1, 3, 1)
+    : null;
   const hasInvoiceForPeriod = (feeType: string, year: number, month: number, excludeInstallments = false) =>
     invoices.some((invoice) => {
       const dueDate = value(invoice, "due_date");
@@ -333,7 +356,7 @@ function scheduledFeesForStudent(
   const enrollmentCalendarDate = schoolCalendarDate(new Date(enrollmentDate));
   const enrollmentAcademicStartYear = academicStartYearForDate(enrollmentCalendarDate.date);
 
-  for (const [gradeIndex, scheduledClassName] of schoolClassProgression(className).entries()) {
+  for (const [gradeIndex, scheduledClassName] of studentClassProgression(className, scopeId, scopeColumn).entries()) {
     const academicStartYear = currentAcademicStartYear + gradeIndex;
     const academicYear = academicYearFromStart(academicStartYear);
     const payable = academicStartYear === currentAcademicStartYear;
@@ -341,6 +364,7 @@ function scheduledFeesForStudent(
       .filter((fee) =>
         value(fee, scopeColumn) === scopeId
         && value(fee, "class_name") === scheduledClassName
+        && (!feeName || value(fee, "fee_name") === feeName)
         && value(fee, "active") === "true",
       )
       .sort((left, right) => value(right, "academic_year").localeCompare(value(left, "academic_year")));
@@ -351,16 +375,22 @@ function scheduledFeesForStudent(
     const nextAcademicYear = new Date(academicStartYear + 1, 3, 1);
     const academicYearStart = new Date(academicStartYear, 3, 1);
 
-    if (monthlyFee && amount(monthlyFee.amount) > 0) {
+    if ((monthlyFee && amount(monthlyFee.amount) > 0) || programScheduleStart) {
       const enrollmentMonthStart = new Date(
         enrollmentCalendarDate.year,
         enrollmentCalendarDate.month - 1,
         1,
       );
-      const monthCursor = enrollmentMonthStart > academicYearStart
+      let monthCursor = enrollmentMonthStart > academicYearStart
         ? enrollmentMonthStart
         : academicYearStart;
-      while (monthCursor < nextAcademicYear) {
+      if (programScheduleStart && programScheduleStart > monthCursor) {
+        monthCursor = new Date(programScheduleStart);
+      }
+      const monthlyScheduleEnd = programScheduleEnd && programScheduleEnd < nextAcademicYear
+        ? programScheduleEnd
+        : nextAcademicYear;
+      while (monthCursor < monthlyScheduleEnd) {
         const year = monthCursor.getFullYear();
         const month = monthCursor.getMonth();
         const dueDate = monthlyFeeDueDate(year, month + 1);
@@ -368,18 +398,30 @@ function scheduledFeesForStudent(
         const paymentStatus = paymentStatusFor(id);
         const enrolledAfterDueDate = scopeColumn === "wing_id" && dueDate < enrollmentCalendarDate.date;
         if (!enrolledAfterDueDate && !hasInvoiceForPeriod("monthly", year, month) && paymentStatus !== "approved") {
-          const lateFine = monthlyLateFine(dueDate, schoolToday.date, enrollmentCalendarDate.date);
+          const monthlyAmount = amount(monthlyFee?.amount);
+          const isConfigured = monthlyAmount > 0;
+          const lateFine = isConfigured
+            ? monthlyLateFine(dueDate, schoolToday.date, enrollmentCalendarDate.date)
+            : { days: 0, amount: 0 };
+          const description = scopeColumn === "wing_id" && scopeId === SANGEET_WING_ID
+            ? `Monthly fee · ${feeName || value(monthlyFee ?? {}, "fee_name")}`
+            : value(monthlyFee ?? {}, "fee_name") || "Monthly fee";
           result.push({
             id,
-            description: value(monthlyFee, "fee_name") || "Monthly fee",
+            description,
             period: `${monthCursor.toLocaleDateString("en-IN", { month: "long", year: "numeric" })} · Due ${textDate(dueDate)}`,
             dueDate,
-            amount: amount(monthlyFee.amount) + lateFine.amount,
+            amount: isConfigured ? monthlyAmount + lateFine.amount : 0,
             feeType: "monthly",
+            notConfigured: !isConfigured,
             paymentStatus,
             lateFeeAmount: lateFine.amount,
             lateDays: lateFine.days,
-            payable,
+            payable: isConfigured && (payable || (
+              scopeColumn === "wing_id"
+              && [CHITRAKALA_WING_ID, SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(scopeId)
+              && academicStartYear === currentAcademicStartYear + 1
+            )),
             availableIn: academicYear,
           });
         }
@@ -597,8 +639,9 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const [computerEducationFees, setComputerEducationFees] = useState<Record<string, Record<string, string>>>({});
   const [studentColumnFilters, setStudentColumnFilters] = useState<Record<string, string>>({});
   const [openStudentColumnFilters, setOpenStudentColumnFilters] = useState<Record<string, boolean>>({});
+  const [paymentColumnFilters, setPaymentColumnFilters] = useState<Record<string, string>>({});
+  const [openPaymentColumnFilters, setOpenPaymentColumnFilters] = useState<Record<string, boolean>>({});
   const [selectedFeePaymentId, setSelectedFeePaymentId] = useState("");
-  const [feePaymentMethod, setFeePaymentMethod] = useState<"cash" | "razorpay">("cash");
   const [feePaymentReference, setFeePaymentReference] = useState("");
   const [withdrawalReason, setWithdrawalReason] = useState("");
   const [applicationNameFilter, setApplicationNameFilter] = useState("");
@@ -608,6 +651,95 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const [wingStudentOptions, setWingStudentOptions] = useState<Row[]>([]);
 
   const data = useMemo(() => {
+    if (profile.role === "wing_admin" && profile.wing_id === CHITRAKALA_WING_ID) {
+      const admissions = allData.admissions.filter((admission) => value(admission, "wing_id") === CHITRAKALA_WING_ID);
+      const admissionIds = new Set(admissions.map((admission) => value(admission, "id")));
+      const students = allData.students.filter((student) =>
+        value(student, "wing_id") === CHITRAKALA_WING_ID
+        && admissionIds.has(value(student, "admission_id")),
+      );
+      const studentIds = new Set(students.map((student) => value(student, "id")));
+
+      return {
+        ...allData,
+        admissions,
+        admissionDocuments: allData.admissionDocuments.filter((document) => admissionIds.has(value(document, "admission_id"))),
+        admissionPayments: allData.admissionPayments.filter((payment) => admissionIds.has(value(payment, "admission_id"))),
+        students,
+        withdrawalRequests: allData.withdrawalRequests.filter((request) => studentIds.has(value(request, "student_id"))),
+        payments: allData.payments.filter((payment) =>
+          value(payment, "wing_id") === CHITRAKALA_WING_ID
+          && studentIds.has(value(payment, "student_id")),
+        ),
+        invoices: allData.invoices.filter((invoice) => studentIds.has(value(invoice, "student_id"))),
+        documents: allData.documents.filter((document) => studentIds.has(value(document, "student_id"))),
+        wingEnrollments: allData.wingEnrollments.filter((enrollment) =>
+          value(enrollment, "wing_id") === CHITRAKALA_WING_ID
+          && studentIds.has(value(enrollment, "student_id")),
+        ),
+        attendance: allData.attendance.filter((record) => studentIds.has(value(record, "student_id"))),
+      };
+    }
+
+    if (profile.role === "wing_admin" && profile.wing_id === SANGEET_WING_ID) {
+      const admissions = allData.admissions.filter((admission) => value(admission, "wing_id") === SANGEET_WING_ID);
+      const admissionIds = new Set(admissions.map((admission) => value(admission, "id")));
+      const students = allData.students.filter((student) => value(student, "wing_id") === SANGEET_WING_ID);
+      const studentIds = new Set(students.map((student) => value(student, "id")));
+      const feeStructures = allData.feeStructures.filter((fee) => value(fee, "wing_id") === SANGEET_WING_ID);
+      const feeStructureIds = new Set(feeStructures.map((fee) => value(fee, "id")));
+
+      return {
+        ...allData,
+        admissions,
+        admissionDocuments: allData.admissionDocuments.filter((document) => admissionIds.has(value(document, "admission_id"))),
+        admissionPayments: allData.admissionPayments.filter((payment) => admissionIds.has(value(payment, "admission_id"))),
+        students,
+        withdrawalRequests: allData.withdrawalRequests.filter((request) => studentIds.has(value(request, "student_id"))),
+        payments: allData.payments.filter((payment) =>
+          value(payment, "wing_id") === SANGEET_WING_ID
+          && studentIds.has(value(payment, "student_id")),
+        ),
+        invoices: allData.invoices.filter((invoice) => studentIds.has(value(invoice, "student_id"))),
+        documents: allData.documents.filter((document) => studentIds.has(value(document, "student_id"))),
+        feeStructures,
+        feeBreakdowns: allData.feeBreakdowns.filter((line) => feeStructureIds.has(value(line, "fee_structure_id"))),
+        orders: allData.orders.filter((order) => value(order, "wing_id") === SANGEET_WING_ID),
+        wingEnrollments: allData.wingEnrollments.filter((enrollment) =>
+          value(enrollment, "wing_id") === SANGEET_WING_ID
+          && studentIds.has(value(enrollment, "student_id")),
+        ),
+        expenses: allData.expenses.filter((expense) => value(expense, "wing_id") === SANGEET_WING_ID),
+        attendance: allData.attendance.filter((record) => studentIds.has(value(record, "student_id"))),
+      };
+    }
+
+    if (profile.role === "wing_admin" && profile.wing_id === KABYA_KANON_WING_ID) {
+      const admissions = allData.admissions.filter((admission) => value(admission, "wing_id") === KABYA_KANON_WING_ID);
+      const students = allData.students.filter((student) => value(student, "wing_id") === KABYA_KANON_WING_ID);
+      const studentIds = new Set(students.map((student) => value(student, "id")));
+      const feeStructures = allData.feeStructures.filter((fee) => value(fee, "wing_id") === KABYA_KANON_WING_ID);
+      const feeStructureIds = new Set(feeStructures.map((fee) => value(fee, "id")));
+      return {
+        ...allData,
+        admissions,
+        students,
+        admissionPayments: [],
+        payments: allData.payments.filter((payment) =>
+          value(payment, "wing_id") === KABYA_KANON_WING_ID
+          && studentIds.has(value(payment, "student_id")),
+        ),
+        invoices: allData.invoices.filter((invoice) => studentIds.has(value(invoice, "student_id"))),
+        feeStructures,
+        feeBreakdowns: allData.feeBreakdowns.filter((line) => feeStructureIds.has(value(line, "fee_structure_id"))),
+        expenses: allData.expenses.filter((expense) => value(expense, "wing_id") === KABYA_KANON_WING_ID),
+        wingEnrollments: allData.wingEnrollments.filter((enrollment) =>
+          value(enrollment, "wing_id") === KABYA_KANON_WING_ID
+          && studentIds.has(value(enrollment, "student_id")),
+        ),
+      };
+    }
+
     if (profile.role !== "superadmin" || !selectedSchoolId) return allData;
 
     const schoolRows = <T extends Row>(rows: T[]) => rows.filter((row) => value(row, "school_id") === selectedSchoolId);
@@ -643,7 +775,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       feeBreakdowns: allData.feeBreakdowns.filter((line) => feeStructureIds.has(value(line, "fee_structure_id"))),
       attendance: schoolRows(allData.attendance),
     };
-  }, [allData, profile.role, selectedSchoolId]);
+  }, [allData, profile.role, profile.wing_id, selectedSchoolId]);
 
   const refresh = useCallback(async () => {
     if (!supabase) {
@@ -675,21 +807,33 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
         : supabase.from("schools").select("id, name").eq("active", true).order("name")],
       ["wings", supabase.from("wings").select("id, name, kind").eq("active", true).order("name")],
       ["sections", supabase.from("class_sections").select("id, school_id, class_name, section_name, active").order("class_name").limit(300)],
-      ["students", fetchAllPages((from, to) => supabase.from("students").select("id, user_id, admission_id, student_code, full_name, phone, date_of_birth, guardian_name, guardian_phone, school_id, wing_id, class_section_id, class_name, roll_number, admission_year, status, created_at").order("full_name").order("id").range(from, to))],
+      ["students", profile.role === "wing_admin" && [SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(profile.wing_id ?? "")
+        ? Promise.resolve({ data: [], error: null })
+        : fetchAllPages((from, to) => supabase.from("students").select("id, user_id, admission_id, student_code, full_name, phone, date_of_birth, guardian_name, guardian_phone, school_id, wing_id, class_section_id, class_name, instrument, roll_number, admission_year, status, created_at").order("full_name").order("id").range(from, to))],
       ["staff", supabase.from("staff").select("id, user_id, school_id, wing_id, full_name, phone, email, designation, employment_type, approval_status, active").order("full_name").limit(500)],
       ["compensation", supabase.from("staff_compensation").select("staff_id, monthly_salary, effective_from").order("effective_from", { ascending: false }).limit(500)],
-      ["admissions", fetchAllPages((from, to) => supabase.from("admissions").select("id, school_id, applicant_name, date_of_birth, phone, guardian_name, guardian_phone, requested_class, requested_stream, father_name, mother_name, gender, aadhaar_last4, caste_category, email, address, pin_code, father_guardian_income, mother_guardian_income, transport_required, hostel_required, class_x_details, stream_subjects, status, created_at").order("created_at", { ascending: false }).order("id").range(from, to))],
+      ["admissions", profile.role === "wing_admin" && [SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(profile.wing_id ?? "")
+        ? Promise.resolve({ data: [], error: null })
+        : fetchAllPages((from, to) => supabase.from("admissions").select("id, school_id, wing_id, applicant_name, date_of_birth, phone, guardian_name, guardian_phone, requested_class, requested_instrument, requested_stream, father_name, mother_name, gender, aadhaar_last4, caste_category, email, address, pin_code, father_guardian_income, mother_guardian_income, transport_required, hostel_required, class_x_details, stream_subjects, status, created_at").order("created_at", { ascending: false }).order("id").range(from, to))],
       ["admissionDocuments", supabase.from("admission_documents").select("id, admission_id, document_type, storage_path, created_at").order("created_at", { ascending: false }).limit(1000)],
-      ["admissionPayments", supabase.from("admission_payments").select("id, admission_id, school_id, amount, method, reference_number, proof_path, status, created_at").order("created_at", { ascending: false }).limit(500)],
+      ["admissionPayments", profile.role === "wing_admin" && [SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(profile.wing_id ?? "")
+        ? Promise.resolve({ data: [], error: null })
+        : supabase.from("admission_payments").select("id, admission_id, school_id, wing_id, amount, method, reference_number, proof_path, status, created_at").order("created_at", { ascending: false }).limit(500)],
       ["withdrawalRequests", supabase.from("student_withdrawal_requests").select("id, student_id, school_id, reason, status, reviewed_by, reviewed_at, created_at").order("created_at", { ascending: false }).limit(500)],
-      ["payments", supabase.from("payments").select("id, student_id, invoice_id, school_id, wing_id, amount, payment_type, method, reference_number, status, payment_date, submitted_by, created_at").order("created_at", { ascending: false }).limit(500)],
+      ["payments", profile.role === "wing_admin" && [SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(profile.wing_id ?? "")
+        ? Promise.resolve({ data: [], error: null })
+        : profile.role === "wing_admin"
+          ? fetchAllPages((from, to) => supabase.from("payments").select("id, student_id, invoice_id, school_id, wing_id, amount, payment_type, method, reference_number, status, payment_date, submitted_by, created_at").order("created_at", { ascending: false }).order("id").range(from, to))
+        : supabase.from("payments").select("id, student_id, invoice_id, school_id, wing_id, amount, payment_type, method, reference_number, status, payment_date, submitted_by, created_at").order("created_at", { ascending: false }).limit(500)],
       ["invoices", supabase.from("student_invoices").select("id, student_id, fee_structure_id, fee_type, description, amount_due, late_fee_amount, due_date, status, created_at").order("due_date").limit(500)],
       ["timetable", supabase.from("timetable_slots").select("id, school_id, class_section_id, subject_id, teacher_id, weekday, period_number, starts_at, ends_at, room").order("weekday").order("period_number").limit(500)],
       ["subjects", supabase.from("subjects").select("id, school_id, class_section_id, name").order("name").limit(500)],
       ["expenses", supabase.from("expenses").select("id, school_id, wing_id, description, category, amount, method, expense_date, created_at").order("expense_date", { ascending: false }).limit(500)],
       ["notifications", supabase.from("school_notifications").select("id, school_id, title, body, audience, published, created_at").order("created_at", { ascending: false }).limit(100)],
       ["documents", supabase.from("student_documents").select("id, student_id, document_type, title, storage_path, created_at").order("created_at", { ascending: false }).limit(200)],
-      ["feeStructures", fetchAllPages((from, to) => supabase.from("fee_structures").select("id, school_id, wing_id, class_name, fee_name, fee_type, amount, annual_fee_amount, academic_year, active").order("academic_year", { ascending: false }).order("id").range(from, to))],
+      ["feeStructures", profile.role === "student" && [SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(profile.wing_id ?? "")
+        ? Promise.resolve({ data: [], error: null })
+        : fetchAllPages((from, to) => supabase.from("fee_structures").select("id, school_id, wing_id, class_name, fee_name, fee_type, amount, annual_fee_amount, academic_year, active").order("academic_year", { ascending: false }).order("id").range(from, to))],
       ["feeBreakdowns", fetchAllPages((from, to) => supabase.from("fee_breakdowns").select("id, fee_structure_id, label, amount, due_month, due_day").order("due_month").order("id").range(from, to))],
       ["orders", supabase.from("ecommerce_orders").select("id, wing_id, customer_id, order_number, total_amount, payment_status, order_status, created_at").order("created_at", { ascending: false }).limit(500)],
       ["wingEnrollments", supabase.from("wing_enrollments").select("id, wing_id, student_id, status").limit(1000)],
@@ -705,6 +849,109 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     for (const result of results) {
       nextData[result.key] = result.rows;
       if (result.error) errors.push(result.error);
+    }
+    if (profile.role === "wing_admin" && profile.wing_id === SANGEET_WING_ID) {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) {
+        errors.push(sessionError?.message ?? "Sign in again to load Sangeet applications.");
+      } else {
+        try {
+          const response = await fetch("/api/management/sangeet/admissions", {
+            headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
+            cache: "no-store",
+          });
+          const result = await response.json() as { admissions?: Row[]; students?: Row[]; payments?: Row[]; error?: string };
+          if (!response.ok) {
+            errors.push(result.error ?? "Sangeet applications could not be loaded.");
+          } else {
+            const applications = result.admissions ?? [];
+            nextData.admissions = applications;
+            nextData.students = result.students ?? [];
+            nextData.payments = result.payments ?? [];
+            nextData.admissionPayments = applications.flatMap((admission) => {
+              const payment = objectValue(admission.payment);
+              return Object.keys(payment).length
+                ? [{ ...payment, admission_id: value(admission, "id"), wing_id: SANGEET_WING_ID }]
+                : [];
+            });
+          }
+        } catch (requestError) {
+          errors.push(requestError instanceof Error ? requestError.message : "Sangeet applications could not be loaded.");
+        }
+      }
+    }
+    if (profile.role === "wing_admin" && profile.wing_id === KABYA_KANON_WING_ID) {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) {
+        errors.push(sessionError?.message ?? "Sign in again to load Kabya Kanon records.");
+      } else {
+        try {
+          const response = await fetch("/api/management/kabya-kanon/admissions", {
+            headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
+            cache: "no-store",
+          });
+          const result = await response.json() as {
+            admissions?: Row[];
+            students?: Row[];
+            payments?: Row[];
+            feeStructures?: Row[];
+            expenses?: Row[];
+            wingEnrollments?: Row[];
+            error?: string;
+          };
+          if (!response.ok) {
+            errors.push(result.error ?? "Kabya Kanon records could not be loaded.");
+          } else {
+            nextData.admissions = result.admissions ?? [];
+            nextData.students = result.students ?? [];
+            nextData.payments = result.payments ?? [];
+            nextData.feeStructures = result.feeStructures ?? [];
+            nextData.expenses = result.expenses ?? [];
+            nextData.wingEnrollments = result.wingEnrollments ?? [];
+          }
+        } catch (requestError) {
+          errors.push(requestError instanceof Error ? requestError.message : "Kabya Kanon records could not be loaded.");
+        }
+      }
+    }
+    if (profile.role === "student" && profile.wing_id === SANGEET_WING_ID) {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) {
+        errors.push(sessionError?.message ?? "Sign in again to load Sangeet fees.");
+      } else {
+        try {
+          const response = await fetch("/api/sangeet/fees", {
+            headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
+            cache: "no-store",
+          });
+          const result = await response.json() as { feeStructures?: Row[]; error?: string };
+          if (!response.ok) {
+            errors.push(result.error ?? "Sangeet fees could not be loaded.");
+          } else {
+            nextData.feeStructures = result.feeStructures ?? [];
+          }
+        } catch (requestError) {
+          errors.push(requestError instanceof Error ? requestError.message : "Sangeet fees could not be loaded.");
+        }
+      }
+    }
+    if (profile.role === "student" && profile.wing_id === KABYA_KANON_WING_ID) {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) {
+        errors.push(sessionError?.message ?? "Sign in again to load Kabya Kanon fees.");
+      } else {
+        try {
+          const response = await fetch("/api/kabya-kanon/student-fees", {
+            headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
+            cache: "no-store",
+          });
+          const result = await response.json() as { feeStructures?: Row[]; error?: string };
+          if (!response.ok) errors.push(result.error ?? "Kabya Kanon fees could not be loaded.");
+          else nextData.feeStructures = result.feeStructures ?? [];
+        } catch (requestError) {
+          errors.push(requestError instanceof Error ? requestError.message : "Kabya Kanon fees could not be loaded.");
+        }
+      }
     }
     setAllData(nextData);
     if (errors.length) {
@@ -748,7 +995,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       }
     }
     setLoading(false);
-  }, [profile.role, profile.school_id, selectedSchoolId, supabase]);
+  }, [profile.role, profile.school_id, profile.wing_id, selectedSchoolId, supabase]);
 
   useEffect(() => {
     void refresh();
@@ -878,6 +1125,16 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       setWingStudentOptions([]);
       return;
     }
+    if (profile.role === "wing_admin" && profile.wing_id === CHITRAKALA_WING_ID) {
+      setWingStudentOptions(selectedWing === CHITRAKALA_WING_ID
+        ? data.students.map((student) => ({
+          student_id: value(student, "id"),
+          student_code: value(student, "student_code"),
+          full_name: value(student, "full_name"),
+        }))
+        : []);
+      return;
+    }
 
     let cancelled = false;
     async function loadWingStudents(client: NonNullable<typeof supabase>) {
@@ -897,7 +1154,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     return () => {
       cancelled = true;
     };
-  }, [profile.role, selectedWing, supabase]);
+  }, [data.students, profile.role, profile.wing_id, selectedWing, supabase]);
 
   const staffById = useMemo(
     () => new Map(data.staff.map((staff) => [value(staff, "id"), staff])),
@@ -1778,17 +2035,6 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       setMessageIsError(true);
       return;
     }
-    if (feePaymentMethod === "razorpay") {
-      setMessage("Razorpay checkout is not available yet. Choose Cash to submit your payment for review.");
-      setMessageIsError(true);
-      return;
-    }
-    if (feePaymentMethod !== "cash" && !feePaymentReference.trim()) {
-      setMessage("Enter the payment reference number before submitting.");
-      setMessageIsError(true);
-      return;
-    }
-
     setBusy(true);
     setMessage("");
     try {
@@ -1808,7 +2054,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
         body: JSON.stringify({
           invoiceId: payment.invoiceId,
           scheduledFeeId: payment.invoiceId ? undefined : payment.id,
-          method: feePaymentMethod,
+          method: "cash",
           reference: feePaymentReference.trim(),
         }),
       });
@@ -2078,6 +2324,12 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
 
   const isSchoolAdmin = profile.role === "school_admin";
   const isSuperadmin = profile.role === "superadmin";
+  const isChitrakalaWingAdmin = profile.role === "wing_admin" && profile.wing_id === CHITRAKALA_WING_ID;
+  const isSangeetWingAdmin = profile.role === "wing_admin" && profile.wing_id === SANGEET_WING_ID;
+  const isKabyaKanonWingAdmin = profile.role === "wing_admin" && profile.wing_id === KABYA_KANON_WING_ID;
+  const isChitrakalaStudent = profile.role === "student" && profile.wing_id === CHITRAKALA_WING_ID;
+  const isSangeetStudent = profile.role === "student" && profile.wing_id === SANGEET_WING_ID;
+  const isKabyaKanonStudent = profile.role === "student" && profile.wing_id === KABYA_KANON_WING_ID;
   const isSuperadminWingsView = isSuperadmin && superadminSection === "wings";
   const isSchoolManager = isSchoolAdmin || isSuperadmin;
   const adminSectionVisible = (superadminPage: string, schoolAdminPage: string) => (
@@ -2154,11 +2406,48 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       return !filter || getValue(student, admission).toLowerCase().includes(filter);
     });
   });
+  const paymentHistoryColumns: Array<{ id: string; label: string; getValue: (payment: Row) => string }> = [
+    { id: "studentId", label: "Student ID", getValue: (payment) => value(studentById.get(value(payment, "student_id")) ?? {}, "student_code") },
+    { id: "student", label: "Student", getValue: (payment) => value(studentById.get(value(payment, "student_id")) ?? {}, "full_name") },
+    {
+      id: "class",
+      label: "Class / section",
+      getValue: (payment) => {
+        const student = studentById.get(value(payment, "student_id"));
+        return value(student ?? {}, "class_section_id")
+          ? sectionName(value(student ?? {}, "class_section_id"))
+          : value(student ?? {}, "class_name");
+      },
+    },
+    { id: "roll", label: "Roll", getValue: (payment) => value(studentById.get(value(payment, "student_id")) ?? {}, "roll_number") },
+    { id: "amount", label: "Amount", getValue: (payment) => money(payment.amount) },
+    { id: "type", label: "Fee type", getValue: (payment) => value(payment, "payment_type").replaceAll("_", " ") },
+    { id: "method", label: "Method", getValue: (payment) => value(payment, "method").toUpperCase() },
+    {
+      id: "fee",
+      label: "Fee / period",
+      getValue: (payment) => {
+        const invoice = data.invoices.find((item) => value(item, "id") === value(payment, "invoice_id"));
+        return scheduledPaymentLabel(payment) || value(invoice ?? {}, "description") || "Fee";
+      },
+    },
+    { id: "date", label: "Payment date", getValue: (payment) => textDate(value(payment, "payment_date")) },
+    { id: "reference", label: "Reference", getValue: (payment) => paymentReferenceDetails(payment) },
+    { id: "status", label: "Status", getValue: (payment) => value(payment, "status") },
+  ];
+  const filteredPaymentHistory = data.payments.filter((payment) =>
+    paymentHistoryColumns.every(({ id, getValue }) => {
+      const filter = (paymentColumnFilters[id] ?? "").trim().toLowerCase();
+      return !filter || getValue(payment).toLowerCase().includes(filter);
+    }),
+  );
   const visibleInvoices = isSchoolManager
     ? data.invoices
     : data.invoices.filter((invoice) => value(invoice, "student_id") === profile.student_id);
   const pendingPayments = data.payments.filter((payment) => value(payment, "status") === "pending");
-  const reviewablePayments = pendingPayments;
+  const reviewablePayments = isChitrakalaWingAdmin
+    ? pendingPayments.filter((payment) => value(payment, "payment_type") === "monthly")
+    : pendingPayments;
   const schoolFeePayments = data.payments.filter((payment) => ["monthly", "yearly"].includes(value(payment, "payment_type")));
   const visibleAdmissions = data.admissions.filter((admission) => value(admission, "status") !== "approved");
   const filteredAdmissions = visibleAdmissions.filter((admission) =>
@@ -2211,6 +2500,26 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const studentPayments = profile.student_id
     ? data.payments.filter((payment) => value(payment, "student_id") === profile.student_id)
     : [];
+  const paidProgramAdmission = isChitrakalaStudent || isSangeetStudent
+    ? studentPayments.find((payment) =>
+      value(payment, "payment_type") === "admission"
+      && value(payment, "status") === "approved",
+    )
+    : undefined;
+  const paidProgramAdmissionDate = value(paidProgramAdmission ?? {}, "payment_date")
+    || value(paidProgramAdmission ?? {}, "created_at").slice(0, 10);
+  const paidProgramAdmissionSchedule: ScheduledFee[] = paidProgramAdmission
+    ? [{
+      id: `admission:${value(paidProgramAdmission, "id")}`,
+      description: "Admission fee",
+      period: paidProgramAdmissionDate ? `Paid during admission · ${textDate(paidProgramAdmissionDate)}` : "Paid during admission",
+      dueDate: paidProgramAdmissionDate || value(studentRecord ?? {}, "created_at").slice(0, 10),
+      amount: amount(paidProgramAdmission.amount),
+      feeType: "admission",
+      paymentStatus: "approved",
+      payable: false,
+    }]
+    : [];
   const studentWithdrawalRequest = profile.student_id
     ? data.withdrawalRequests.find((request) => value(request, "student_id") === profile.student_id)
     : undefined;
@@ -2218,6 +2527,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     .filter((fee) =>
       value(fee, studentFeeScopeColumn) === studentFeeScopeId
       && value(fee, "class_name") === studentClass
+      && (!isSangeetStudent || value(fee, "fee_name") === value(studentRecord ?? {}, "instrument"))
       && value(fee, "active") === "true",
     )
     .sort((left, right) => value(right, "academic_year").localeCompare(value(left, "academic_year")));
@@ -2262,7 +2572,11 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
         lateFeeAmount: invoiceLateFine(invoice),
         lateDays: lateFine.days,
         invoiceId,
-        payable: !isAcademicFee || invoiceAcademicStartYear <= currentAcademicStartYear,
+        payable: !isAcademicFee
+          || invoiceAcademicStartYear <= currentAcademicStartYear
+          || ((isChitrakalaStudent || isSangeetStudent || isKabyaKanonStudent)
+            && value(invoice, "fee_type") === "monthly"
+            && invoiceAcademicStartYear <= currentAcademicStartYear + 1),
         availableIn: invoiceAcademicYear,
         academicStartYear: invoiceAcademicStartYear,
         sequenceOrder: Number(/installment\s*(\d+)/i.exec(value(invoice, "description"))?.[1] ?? 0),
@@ -2274,6 +2588,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       };
     });
   const upcomingPayments = [
+    ...paidProgramAdmissionSchedule,
     ...invoicePayments,
     ...(studentRecord && studentClass
       ? scheduledFeesForStudent(
@@ -2286,6 +2601,11 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
         studentPayments,
         new Date(),
         value(studentRecord, "created_at"),
+        isSangeetStudent
+          ? value(studentRecord, "instrument")
+          : isKabyaKanonStudent
+            ? "Monthly fee"
+            : undefined,
       )
       : []),
   ].sort((left, right) => {
@@ -2297,6 +2617,44 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     }
     return left.dueDate.localeCompare(right.dueDate);
   });
+  const hasUpcomingMonthlyPayments = upcomingPayments.some((payment) => payment.feeType === "monthly");
+  const sangeetInstrument = value(studentRecord ?? {}, "instrument");
+  const hasSangeetMonthlyFeeConfigured = studentClassProgression(
+    studentClass,
+    studentFeeScopeId,
+    "wing_id",
+  ).some((className) => data.feeStructures.some((fee) =>
+    value(fee, "wing_id") === SANGEET_WING_ID
+    && value(fee, "class_name") === className
+    && value(fee, "fee_name") === sangeetInstrument
+    && value(fee, "fee_type") === "monthly"
+    && value(fee, "active") === "true"
+    && amount(fee.amount) > 0,
+  ));
+  const sangeetMonthlyPaymentNotice = isSangeetStudent && !hasUpcomingMonthlyPayments
+    ? !sangeetInstrument
+      ? "Monthly payments cannot be scheduled until an instrument is assigned to your account."
+      : !hasSangeetMonthlyFeeConfigured
+        ? `No active monthly fee matches ${studentClass} · ${sangeetInstrument} or its next classes. Please contact Sangeet admin.`
+        : "There are no outstanding monthly payments scheduled for your account."
+    : "";
+  const hasKabyaKanonMonthlyFeeConfigured = studentClassProgression(
+    studentClass,
+    studentFeeScopeId,
+    "wing_id",
+  ).some((className) => data.feeStructures.some((fee) =>
+    value(fee, "wing_id") === KABYA_KANON_WING_ID
+    && value(fee, "class_name") === className
+    && value(fee, "fee_name") === "Monthly fee"
+    && value(fee, "fee_type") === "monthly"
+    && value(fee, "active") === "true"
+    && amount(fee.amount) > 0,
+  ));
+  const kabyaKanonMonthlyPaymentNotice = isKabyaKanonStudent && !hasUpcomingMonthlyPayments
+    ? !hasKabyaKanonMonthlyFeeConfigured
+      ? `No active monthly fee matches ${studentClass} or its next classes. Please contact Kabya Kanon admin.`
+      : "There are no outstanding monthly payments scheduled for your account."
+    : "";
   const ownTeacherSlots = data.timetable.filter((slot) => value(slot, "teacher_id") === profile.staff_id);
   const classRoster = data.students.filter((student) => value(student, "class_section_id") === selectedSection);
   const currentPeriod = (
@@ -2594,6 +2952,80 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     wingStudentOptions.map((student) => [value(student, "student_id"), student]),
   );
 
+  async function decideSangeetAdmission(admissionId: string, decision: "approved" | "declined") {
+    const prompt = decision === "approved"
+      ? "Confirm that the cash admission fee has been received. Approval creates the student's login account."
+      : "Decline this application and its cash-payment submission?";
+    if (!window.confirm(prompt)) return;
+    if (!supabase) {
+      setMessage("Admission review is unavailable until Supabase is configured.");
+      setMessageIsError(true);
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    setMessageIsError(false);
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) throw new Error(sessionError?.message ?? "Sign in again to review this application.");
+      const response = await fetch("/api/management/sangeet/admissions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${sessionData.session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ admissionId, decision }),
+      });
+      const result = await response.json() as { error?: string; message?: string };
+      if (!response.ok) throw new Error(result.error ?? "The admission review could not be saved.");
+      setMessage(result.message ?? `Application ${decision}.`);
+      await refresh();
+    } catch (actionError) {
+      setMessage(actionError instanceof Error ? actionError.message : "The admission review could not be saved.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decideKabyaKanonAdmission(admissionId: string, decision: "approved" | "declined") {
+    const prompt = decision === "approved"
+      ? "Approve this application and create the student's Kabya Kanon account? No admission fee is collected."
+      : "Decline this Kabya Kanon application?";
+    if (!window.confirm(prompt)) return;
+    if (!supabase) {
+      setMessage("Application review is unavailable until Supabase is configured.");
+      setMessageIsError(true);
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    setMessageIsError(false);
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) throw new Error(sessionError?.message ?? "Sign in again to review this application.");
+      const response = await fetch("/api/management/kabya-kanon/admissions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${sessionData.session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ admissionId, decision }),
+      });
+      const result = await response.json() as { error?: string; message?: string };
+      if (!response.ok) throw new Error(result.error ?? "The application review could not be saved.");
+      setMessage(result.message ?? `Application ${decision}.`);
+      await refresh();
+    } catch (actionError) {
+      setMessage(actionError instanceof Error ? actionError.message : "The application review could not be saved.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function signOut() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
@@ -2603,6 +3035,108 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       return;
     }
     window.location.assign("/");
+  }
+
+  if (isChitrakalaWingAdmin) {
+    return (
+      <ChitrakalaAdminDashboard
+        email={email}
+        loading={loading}
+        message={message}
+        messageIsError={messageIsError}
+        applications={data.admissions}
+        students={data.students}
+        payments={data.payments}
+        pendingMonthlyPayments={reviewablePayments}
+        feeStructures={data.feeStructures}
+        orders={data.orders.filter((order) => value(order, "wing_id") === CHITRAKALA_WING_ID)}
+        expenses={data.expenses.filter((expense) => value(expense, "wing_id") === CHITRAKALA_WING_ID)}
+        wingEnrollments={data.wingEnrollments}
+        busy={busy}
+        onPaymentDecision={decidePayment}
+        onAddExpense={(event) => submitInsert(event, "expenses", (form) => ({
+          school_id: null,
+          wing_id: CHITRAKALA_WING_ID,
+          description: String(form.get("description") ?? "").trim(),
+          category: String(form.get("category") ?? "").trim(),
+          amount: Number(form.get("amount")),
+          method: String(form.get("method") ?? "cash"),
+          expense_date: String(form.get("expense_date") ?? ""),
+          created_by: profile.id,
+        }))}
+        onAdmissionApproved={refresh}
+        onSignOut={signOut}
+      />
+    );
+  }
+
+  if (isSangeetWingAdmin) {
+    return (
+      <SangeetKalaAdminDashboard
+        email={email}
+        loading={loading}
+        message={message}
+        messageIsError={messageIsError}
+        applications={data.admissions}
+        admissionPayments={data.admissionPayments}
+        students={data.students}
+        payments={data.payments}
+        pendingPayments={data.payments.filter((payment) =>
+          value(payment, "status") === "pending" && value(payment, "payment_type") !== "admission",
+        )}
+        feeStructures={data.feeStructures}
+        orders={data.orders}
+        expenses={data.expenses}
+        wingEnrollments={data.wingEnrollments}
+        busy={busy}
+        onAdmissionDecision={decideSangeetAdmission}
+        onRefreshData={refresh}
+        onPaymentDecision={decidePayment}
+        onAddExpense={(event) => submitInsert(event, "expenses", (form) => ({
+          school_id: null,
+          wing_id: SANGEET_WING_ID,
+          description: String(form.get("description") ?? "").trim(),
+          category: String(form.get("category") ?? "").trim(),
+          amount: Number(form.get("amount")),
+          method: String(form.get("method") ?? "cash"),
+          expense_date: String(form.get("expense_date") ?? ""),
+          created_by: profile.id,
+        }))}
+        onSignOut={signOut}
+      />
+    );
+  }
+
+  if (isKabyaKanonWingAdmin) {
+    return (
+      <KabyaKanonAdminDashboard
+        email={email}
+        loading={loading}
+        message={message}
+        messageIsError={messageIsError}
+        applications={data.admissions}
+        students={data.students}
+        payments={data.payments}
+        pendingPayments={data.payments.filter((payment) => value(payment, "status") === "pending")}
+        feeStructures={data.feeStructures}
+        expenses={data.expenses}
+        busy={busy}
+        onAdmissionDecision={decideKabyaKanonAdmission}
+        onRefreshData={refresh}
+        onPaymentDecision={decidePayment}
+        onAddExpense={(event) => submitInsert(event, "expenses", (form) => ({
+          school_id: null,
+          wing_id: KABYA_KANON_WING_ID,
+          description: String(form.get("description") ?? "").trim(),
+          category: String(form.get("category") ?? "").trim(),
+          amount: Number(form.get("amount")),
+          method: String(form.get("method") ?? "cash"),
+          expense_date: String(form.get("expense_date") ?? ""),
+          created_by: profile.id,
+        }))}
+        onSignOut={signOut}
+      />
+    );
   }
 
   return (
@@ -2628,9 +3162,11 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       <div className={isSuperadmin || isSchoolAdmin ? "w-full" : "mx-auto max-w-7xl px-5 py-8 sm:py-10 lg:px-8"}>
         {!isSuperadmin && !isSchoolAdmin && (
           <>
-            <Link href="/" className="mb-5 inline-flex items-center gap-2 text-sm font-bold text-leaf hover:underline">
-              <ArrowLeft size={15} aria-hidden="true" /> PACB public website
-            </Link>
+            {!isChitrakalaStudent && !isSangeetStudent && (
+              <Link href="/" className="mb-5 inline-flex items-center gap-2 text-sm font-bold text-leaf hover:underline">
+                <ArrowLeft size={15} aria-hidden="true" /> PACB public website
+              </Link>
+            )}
             <h1 className="text-3xl font-bold tracking-tight text-ink sm:text-4xl">{roleTitles[profile.role] ?? "PACB portal"}</h1>
             <p className="mt-2 text-sm leading-6 text-ink/60">
               {profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : profile.wing_id ? profile.wing_id : "Prayas Adhyayan Chakra"}
@@ -2850,6 +3386,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <dl className="grid grid-cols-2 gap-4 text-sm">
                         <div><dt className="text-ink/50">Name</dt><dd className="mt-1 font-semibold text-ink">{value(data.students[0], "full_name")}</dd></div>
                         <div><dt className="text-ink/50">Course / class</dt><dd className="mt-1 font-semibold text-ink">{studentClassLabel}</dd></div>
+                        {isSangeetStudent && <div><dt className="text-ink/50">Instrument</dt><dd className="mt-1 font-semibold text-ink">{value(data.students[0], "instrument") || "Not assigned"}</dd></div>}
                         <div><dt className="text-ink/50">Student ID</dt><dd className="mt-1 font-semibold text-ink">{value(data.students[0], "student_code")}</dd></div>
                         <div><dt className="text-ink/50">Guardian</dt><dd className="mt-1 font-semibold text-ink">{value(data.students[0], "guardian_name")}</dd></div>
                         <div><dt className="text-ink/50">Contact</dt><dd className="mt-1 font-semibold text-ink">{value(data.students[0], "guardian_phone")}</dd></div>
@@ -2894,6 +3431,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     ))}</div> : <Empty>No payment records yet.</Empty>}
                   </Panel>
                   <Panel title="Upcoming payments" description={upcomingPaymentsDescription}>
+                    {sangeetMonthlyPaymentNotice && <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">{sangeetMonthlyPaymentNotice}</p>}
+                    {kabyaKanonMonthlyPaymentNotice && <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">{kabyaKanonMonthlyPaymentNotice}</p>}
                     {upcomingPayments.length ? (
                       <div className="space-y-3">{upcomingPayments.map((payment) => (
                         <div key={payment.id} className="border-b border-ink/10 pb-3 text-sm">
@@ -2907,6 +3446,8 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               )}
                               {payment.notConfigured ? null : payment.paymentStatus === "pending" ? (
                                 <span className="text-xs font-semibold text-amber-700">Pending review</span>
+                              ) : payment.paymentStatus === "approved" ? (
+                                <span className="text-xs font-semibold text-emerald-700">Paid</span>
                               ) : payment.payable === false ? (
                                 <span className="text-xs font-semibold text-ink/55">Available in {payment.availableIn}</span>
                               ) : (
@@ -2915,7 +3456,6 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                                   disabled={busy}
                                   onClick={() => {
                                     setSelectedFeePaymentId(payment.id);
-                                    setFeePaymentMethod("cash");
                                     setFeePaymentReference("");
                                   }}
                                   className="rounded-full bg-leaf px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
@@ -2932,28 +3472,15 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               <p className="text-xs leading-5 text-ink/65 sm:col-span-2">Pay outside the portal, then submit the details for administrator review. This does not charge your account online.</p>
                               <label className="block text-xs font-semibold text-ink">
                                 Payment method
-                                <select
-                                  value={feePaymentMethod}
-                                  onChange={(event) => {
-                                    const method = event.target.value;
-                                    if (method === "cash" || method === "razorpay") {
-                                      setFeePaymentMethod(method);
-                                    }
-                                  }}
-                                  className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white px-3 py-2 text-sm"
-                                >
-                                  <option value="cash">Cash</option>
-                                  <option value="razorpay" disabled>Razorpay (Coming soon)</option>
-                                </select>
+                                <span className="mt-1.5 block rounded-lg border border-ink/15 bg-white px-3 py-2 text-sm">Cash only</span>
                               </label>
                               <label className="block text-xs font-semibold text-ink">
-                                Payment reference {feePaymentMethod !== "cash" && <span aria-hidden="true">*</span>}
+                                Payment reference
                                 <input
                                   value={feePaymentReference}
                                   onChange={(event) => setFeePaymentReference(event.target.value)}
-                                  required={feePaymentMethod !== "cash"}
                                   maxLength={100}
-                                  placeholder={feePaymentMethod === "cash" ? "Optional" : "Enter receipt or transaction reference"}
+                                  placeholder="Optional"
                                   className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white px-3 py-2 text-sm"
                                 />
                               </label>
@@ -2979,7 +3506,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                 </div>
                 <div className="grid gap-6 lg:grid-cols-2">
                   <Panel title="Weekly timetable">
-                    {data.timetable.length ? <div className="space-y-3">{data.timetable.map((slot) => (
+                    {isChitrakalaStudent ? <ChitrakalaStudentTimetable /> : isSangeetStudent ? <SangeetKalaStudentTimetable /> : isKabyaKanonStudent ? <KabyaKanonStudentTimetable /> : data.timetable.length ? <div className="space-y-3">{data.timetable.map((slot) => (
                       <div key={value(slot, "id")} className="rounded-xl bg-[#ffffff] p-3 text-sm">
                         <strong className="text-leaf">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][Number(slot.weekday) - 1] ?? "Day"} · Period {value(slot, "period_number")}</strong>
                         <p className="mt-1 text-ink">{value(subjectById.get(value(slot, "subject_id")) ?? {}, "name")} · {value(slot, "starts_at")}–{value(slot, "ends_at")}</p>
@@ -3502,29 +4029,70 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           <button onClick={() => void decidePayment(payment, "declined")} disabled={busy} className="rounded-full border border-red-200 px-3 py-2 text-xs font-bold text-red-800">Decline</button>
                         </div>
                       </div>;
-                    })}</div> : <Empty>No pending payment claims.</Empty>}
+                    })}</div> : <Empty>{isChitrakalaWingAdmin ? "No pending monthly payment claims." : "No pending payment claims."}</Empty>}
                   </Panel>}
                   {adminSectionVisible("admissions", "fee-payments") && <Panel title="Payment history" description="Review fee type, student class, payment method, and current approval status.">
+                    {Object.values(paymentColumnFilters).some((filter) => filter.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentColumnFilters({})}
+                        className="mb-3 text-xs font-semibold text-leaf hover:underline"
+                      >
+                        Clear payment filters
+                      </button>
+                    )}
                     {data.payments.length ? (
-                      <div className="max-h-[34rem] space-y-3 overflow-auto">
-                        {data.payments.map((payment) => {
-                          const student = studentById.get(value(payment, "student_id"));
-                          const invoice = data.invoices.find((item) => value(item, "id") === value(payment, "invoice_id"));
-                          return (
-                            <div key={value(payment, "id")} className="rounded-xl border border-ink/10 bg-white p-3 text-sm">
-                              <div className="flex flex-wrap items-start justify-between gap-2">
-                                <div>
-                                  <p className="font-bold text-ink">{value(student ?? {}, "full_name") || "Student"} · {money(payment.amount)}</p>
-                                  <p className="mt-1 text-xs text-ink/60">{value(student ?? {}, "class_name") || sectionName(value(student ?? {}, "class_section_id"))} · Roll {value(student ?? {}, "roll_number") || "—"}</p>
-                                </div>
-                                <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold capitalize text-[#DC2626]">{value(payment, "status")}</span>
-                              </div>
-                              <p className="mt-2 text-xs text-ink/60">{value(payment, "payment_type")} · {value(payment, "method").toUpperCase()} · {scheduledPaymentLabel(payment) || value(invoice ?? {}, "description") || "Fee"} · {textDate(value(payment, "payment_date"))}</p>
-                              {paymentReferenceDetails(payment) && <p className="mt-1 text-xs text-ink/60">Reference: {paymentReferenceDetails(payment)}</p>}
-                            </div>
-                          );
-                        })}
-                      </div>
+                      filteredPaymentHistory.length ? (
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[1350px] border-collapse text-left text-xs">
+                            <thead className="border-b border-ink/10 bg-[#fff7f8] text-[#6b7280]">
+                              <tr>
+                                {paymentHistoryColumns.map(({ id, label }) => (
+                                  <th key={id} className="px-3 py-3 align-top">
+                                    <div className="flex items-center gap-1 whitespace-nowrap font-bold uppercase tracking-wide">
+                                      <span>{label}</span>
+                                      <button
+                                        type="button"
+                                        aria-label={`Filter payment history by ${label}`}
+                                        aria-expanded={Boolean(openPaymentColumnFilters[id])}
+                                        onClick={() => setOpenPaymentColumnFilters((filters) => ({ ...filters, [id]: !filters[id] }))}
+                                        className={`rounded-md p-1 transition ${openPaymentColumnFilters[id] || paymentColumnFilters[id] ? "bg-red-50 text-red-700" : "text-[#6b7280] hover:bg-white hover:text-[#4b5563]"}`}
+                                      >
+                                        <Filter size={14} aria-hidden="true" />
+                                      </button>
+                                    </div>
+                                    {openPaymentColumnFilters[id] && (
+                                      <input
+                                        autoFocus={id === Object.keys(openPaymentColumnFilters).find((key) => openPaymentColumnFilters[key])}
+                                        type="search"
+                                        aria-label={`Filter payment history by ${label}`}
+                                        value={paymentColumnFilters[id] ?? ""}
+                                        onChange={(event) => setPaymentColumnFilters((filters) => ({ ...filters, [id]: event.target.value }))}
+                                        placeholder="Filter"
+                                        className="mt-2 w-32 rounded-md border border-ink/15 bg-white px-2 py-1.5 text-xs font-normal normal-case tracking-normal text-ink outline-none focus:border-[#DC2626]"
+                                      />
+                                    )}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#f6ecee]">
+                              {filteredPaymentHistory.map((payment) => (
+                                <tr key={value(payment, "id")} className="text-[#4b5563]">
+                                  {paymentHistoryColumns.map(({ id, getValue }) => {
+                                    const cell = getValue(payment);
+                                    return (
+                                      <td key={id} className={`px-3 py-3 ${id === "amount" ? "whitespace-nowrap font-semibold" : ""} ${id === "status" || id === "type" ? "capitalize" : ""}`}>
+                                        {cell || "—"}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : <Empty>No payments match these filters.</Empty>
                     ) : <Empty>No student fee payments have been recorded.</Empty>}
                   </Panel>}
                   {adminSectionVisible("admissions", "applications") && profile.role !== "wing_admin" && <Panel title="Admission payment approvals" description="Confirm the admission fee here first. Only then can the application be approved and the student account created.">
@@ -4661,12 +5229,6 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       {!commerceAnalytics.length && <Empty>No active e-commerce portals are configured.</Empty>}
                     </div>
                   </Panel>
-                )}
-                {profile.role === "wing_admin" && profile.wing_id === "bokakhat-chitrakala-bidyalay" && (
-                  <>
-                    <ChitrakalaAdmissionReview />
-                    <ChitrakalaArtworkAdmin />
-                  </>
                 )}
                 <Panel title={isSuperadmin ? "Recent e-commerce orders" : "Wing programs and commerce overview"}>
                   {!isSuperadmin && (

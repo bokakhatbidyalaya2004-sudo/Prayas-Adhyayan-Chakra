@@ -10,6 +10,14 @@ import { ChitrakalaAdmissionButton } from "@/components/chitrakala-admission-but
 import { ChitrakalaAdmissionForm } from "@/components/chitrakala-admission-form";
 import { ChitrakalaFeeStructure } from "@/components/chitrakala-fee-structure";
 import { ChitrakalaArtGallery } from "@/components/chitrakala-art-gallery";
+import { SangeetAdmissionButton } from "@/components/sangeet-admission-button";
+import { SangeetAdmissionForm } from "@/components/sangeet-admission-form";
+import { SangeetFeeStructure } from "@/components/sangeet-fee-structure";
+import { SangeetPublicGallery } from "@/components/sangeet-public-gallery";
+import { KabyaKanonAdmissionButton } from "@/components/kabya-kanon-admission-button";
+import { KabyaKanonAdmissionForm } from "@/components/kabya-kanon-admission-form";
+import { KabyaKanonFeeStructure } from "@/components/kabya-kanon-fee-structure";
+import { KabyaKanonPublicGallery } from "@/components/kabya-kanon-public-gallery";
 import { SiteHeader } from "@/components/site-header";
 
 export const dynamic = "force-dynamic";
@@ -130,12 +138,14 @@ function SchoolPortal({ portal }: { portal: Portal }) {
 
 function WingPortal({ portal }: { portal: Portal }) {
   const isChitrakala = portal.slug === "bokakhat-chitrakala-bidyalay";
+  const isSangeet = portal.slug === "sangeet-kala-academy";
+  const isKabyaKanon = portal.slug === "prayas-kabya-kanon";
   return (
     <div className="min-h-screen bg-cream">
-      <SiteHeader backLink={{ href: "/#wings", label: "Back to wings" }} wingSlug={isChitrakala ? portal.slug : undefined} />
+      <SiteHeader backLink={{ href: "/#wings", label: "Back to wings" }} wingSlug={isChitrakala || isSangeet || isKabyaKanon ? portal.slug : undefined} />
       <main className="min-h-screen bg-cream px-5 py-8 sm:py-12">
         <div className="mx-auto max-w-7xl">
-          <section id={isChitrakala ? "chitrakala-home" : undefined} className="scroll-mt-24 grid grid-cols-[minmax(0,1fr)_minmax(90px,0.4fr)] overflow-hidden rounded-[2rem] border border-ink/10 bg-white shadow-card lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
+          <section id={isChitrakala ? "chitrakala-home" : isSangeet ? "sangeet-home" : isKabyaKanon ? "kabya-kanon-home" : undefined} className="scroll-mt-24 grid grid-cols-[minmax(0,1fr)_minmax(90px,0.4fr)] overflow-hidden rounded-[2rem] border border-ink/10 bg-white shadow-card lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
             <div className="flex flex-col justify-center p-4 sm:p-7 lg:p-8">
               <p className="text-xs font-bold uppercase tracking-[.2em] text-leaf">PACB wing</p>
               <h1 className="mt-2 text-2xl font-bold leading-tight text-ink sm:text-4xl">{portal.name}</h1>
@@ -149,6 +159,26 @@ function WingPortal({ portal }: { portal: Portal }) {
                   </Link>
                   <Link href="#chitrakala-creations" className="inline-flex w-fit items-center gap-2 rounded-full border border-ink/15 px-4 py-2.5 text-sm font-bold text-ink transition hover:border-leaf hover:text-leaf">
                     Art <Palette size={16} aria-hidden="true" />
+                  </Link>
+                </div>
+              ) : isSangeet ? (
+                <div className="mt-5 flex flex-wrap gap-3">
+                  <SangeetAdmissionButton />
+                  <Link href="#sangeet-fees" className="inline-flex w-fit items-center gap-2 rounded-full border border-ink/15 px-4 py-2.5 text-sm font-bold text-ink transition hover:border-leaf hover:text-leaf">
+                    Fee Structure <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
+                  <Link href="/login" className="inline-flex w-fit items-center gap-2 rounded-full border border-ink/15 px-4 py-2.5 text-sm font-bold text-ink transition hover:border-leaf hover:text-leaf">
+                    Student login <ArrowUpRight size={16} aria-hidden="true" />
+                  </Link>
+                </div>
+              ) : isKabyaKanon ? (
+                <div className="mt-5 flex flex-wrap gap-3">
+                  <KabyaKanonAdmissionButton />
+                  <Link href="#kabya-kanon-fees" className="inline-flex w-fit items-center gap-2 rounded-full border border-ink/15 px-4 py-2.5 text-sm font-bold text-ink transition hover:border-leaf hover:text-leaf">
+                    Fee Structure <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
+                  <Link href="/login" className="inline-flex w-fit items-center gap-2 rounded-full border border-ink/15 px-4 py-2.5 text-sm font-bold text-ink transition hover:border-leaf hover:text-leaf">
+                    Student login <ArrowUpRight size={16} aria-hidden="true" />
                   </Link>
                 </div>
               ) : (
@@ -178,6 +208,30 @@ function WingPortal({ portal }: { portal: Portal }) {
                 <p className="mt-4 max-w-3xl text-sm leading-7 text-ink/70 sm:text-base">{portal.detail}</p>
               </section>
               <ChitrakalaArtGallery />
+            </>
+          )}
+          {isSangeet && (
+            <>
+              <SangeetAdmissionForm />
+              <SangeetFeeStructure />
+              <section id="sangeet-about" className="mt-8 scroll-mt-24 rounded-[2rem] border border-ink/10 bg-white p-5 shadow-card sm:p-8">
+                <p className="text-xs font-bold uppercase tracking-[.2em] text-leaf">About the academy</p>
+                <h2 className="mt-2 text-2xl font-bold text-ink sm:text-3xl">About Us</h2>
+                <p className="mt-4 max-w-3xl text-sm leading-7 text-ink/70 sm:text-base">{portal.detail}</p>
+              </section>
+              <SangeetPublicGallery />
+            </>
+          )}
+          {isKabyaKanon && (
+            <>
+              <KabyaKanonAdmissionForm />
+              <KabyaKanonFeeStructure />
+              <section id="kabya-kanon-about" className="mt-8 scroll-mt-24 rounded-[2rem] border border-ink/10 bg-white p-5 shadow-card sm:p-8">
+                <p className="text-xs font-bold uppercase tracking-[.2em] text-leaf">About the academy</p>
+                <h2 className="mt-2 text-2xl font-bold text-ink sm:text-3xl">About Us</h2>
+                <p className="mt-4 max-w-3xl text-sm leading-7 text-ink/70 sm:text-base">{portal.detail}</p>
+              </section>
+              <KabyaKanonPublicGallery />
             </>
           )}
         </div>

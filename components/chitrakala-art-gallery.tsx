@@ -66,12 +66,15 @@ export async function ChitrakalaArtGallery() {
         Explore artworks shared by Chitrakala learners and artists.
       </p>
       {artworks.length ? (
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {artworks.map((artwork) => {
+        <div className="mt-5 grid grid-cols-4 gap-2 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+          {artworks.map((artwork, index) => {
             const imageUrl = service.storage.from(ARTWORK_BUCKET).getPublicUrl(artwork.storage_path).data.publicUrl;
             return (
-              <article key={artwork.id} className="overflow-hidden rounded-3xl border border-ink/10 bg-white shadow-card">
-                <div className="relative aspect-[4/3] bg-cream">
+              <article
+                key={artwork.id}
+                className={`overflow-hidden rounded-xl border border-ink/10 bg-white shadow-card sm:rounded-3xl ${index >= 16 ? "max-sm:hidden" : ""}`}
+              >
+                <div className="relative aspect-square bg-cream sm:aspect-[4/3]">
                   <Image
                     src={imageUrl}
                     alt={`${artwork.title} by ${artwork.artist_name}`}
@@ -81,7 +84,7 @@ export async function ChitrakalaArtGallery() {
                     className="object-cover"
                   />
                 </div>
-                <div className="p-4">
+                <div className="hidden p-4 sm:block">
                   <h3 className="font-bold text-ink">{artwork.title}</h3>
                   <p className="mt-1 text-sm text-ink/60">By {artwork.artist_name}</p>
                 </div>
