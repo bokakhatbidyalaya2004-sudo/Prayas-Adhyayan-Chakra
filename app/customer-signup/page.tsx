@@ -34,7 +34,7 @@ export default function CustomerSignupPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f1f3eb] px-5 py-8 sm:py-12">
+    <main className="min-h-screen bg-[#ffffff] px-5 py-8 sm:py-12">
       <div className="mx-auto max-w-xl">
         <Link href="/" className="inline-flex items-center gap-2 text-sm font-bold text-leaf hover:underline">
           <ArrowLeft size={16} aria-hidden="true" /> Back to website
@@ -53,8 +53,8 @@ export default function CustomerSignupPage() {
             <label className="block text-sm font-semibold text-ink">Password (minimum 12 characters)
               <input required type="password" minLength={12} name="password" autoComplete="new-password" className="mt-2 w-full rounded-xl border border-ink/15 px-4 py-3" />
             </label>
-            {message && <p role="status" className="rounded-xl bg-[#eef3eb] px-4 py-3 text-sm text-ink">{message}</p>}
-            <button disabled={busy} className="w-full rounded-full bg-ink px-6 py-3.5 font-bold text-white hover:bg-leaf disabled:opacity-50">
+            {message && <p role="status" className="rounded-xl bg-[#fff5f6] px-4 py-3 text-sm text-ink">{message}</p>}
+            <button disabled={busy} className="w-full rounded-full bg-leaf px-6 py-3.5 font-bold text-white hover:bg-red-700 disabled:opacity-50">
               {busy ? "Creating account…" : "Create customer account"}
             </button>
           </form>

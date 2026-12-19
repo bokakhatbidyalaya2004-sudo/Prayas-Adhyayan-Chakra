@@ -32,7 +32,7 @@ export default function LoginPage() {
       const response = await fetch("/api/auth/student-login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier, dob, password }),
+        body: JSON.stringify({ identifier, dob }),
       });
       const result = await response.json();
       if (!response.ok) {
@@ -40,13 +40,10 @@ export default function LoginPage() {
         setBusy(false);
         return;
       }
-      const authResult =
-        result.mode === "initial"
-          ? await supabase.auth.verifyOtp({
-              token_hash: result.tokenHash,
-              type: "magiclink",
-            })
-          : await supabase.auth.setSession(result.session);
+      const authResult = await supabase.auth.verifyOtp({
+        token_hash: result.tokenHash,
+        type: "magiclink",
+      });
       if (authResult.error) {
         setMessage(authResult.error.message);
         setBusy(false);
@@ -59,7 +56,11 @@ export default function LoginPage() {
         : { phone: value, password };
       const { error } = await supabase.auth.signInWithPassword(credentials);
       if (error) {
-        setMessage(error.message);
+        const phoneLoginDisabled = !value.includes("@")
+          && /phone.*(login|auth|provider).*(disabled)|phone (login|auth|provider) is disabled/i.test(error.message);
+        setMessage(phoneLoginDisabled
+          ? `${error.message} Use your registered teacher email for now. To enable phone sign-in, a Supabase administrator must enable Authentication → Sign In / Providers → Phone.`
+          : error.message);
         setBusy(false);
         return;
       }
@@ -99,18 +100,18 @@ export default function LoginPage() {
       setBusy(false);
       return;
     }
-    router.replace(profile.must_change_password ? "/portal/change-password" : "/portal");
+    router.replace(mode === "staff" && profile.must_change_password ? "/portal/change-password" : "/portal");
   }
 
   return (
-    <main className="min-h-screen bg-[#f1f3eb] px-5 py-8 sm:py-12">
+    <main className="min-h-screen bg-[#ffffff] px-5 py-8 sm:py-12">
       <div className="mx-auto max-w-xl">
         <Link href="/" className="inline-flex items-center gap-2 text-sm font-bold text-leaf hover:underline">
           <ArrowLeft size={16} aria-hidden="true" /> Back to website
         </Link>
         <section className="mt-8 rounded-[2rem] border border-ink/10 bg-white p-6 shadow-card sm:p-10">
           <div className="flex items-start gap-4">
-            <div className="rounded-2xl bg-[#e9eee5] p-3 text-leaf">
+            <div className="rounded-2xl bg-[#fff0f2] p-3 text-leaf">
               <ShieldCheck size={26} aria-hidden="true" />
             </div>
             <div>
@@ -122,7 +123,7 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <div className="mt-7 grid grid-cols-2 rounded-full bg-[#eef1e8] p-1">
+          <div className="mt-7 grid grid-cols-2 rounded-full bg-[#fff5f6] p-1">
             {([
               ["student", "Student"],
               ["staff", "Teacher / Admin"],
@@ -136,7 +137,7 @@ export default function LoginPage() {
                 }}
                 aria-pressed={mode === value}
                 className={`rounded-full px-3 py-3 text-sm font-bold ${
-                  mode === value ? "bg-ink text-white" : "text-ink/65"
+                  mode === value ? "bg-leaf text-white" : "text-ink/65"
                 }`}
               >
                 {label}
@@ -158,17 +159,28 @@ export default function LoginPage() {
             {mode === "student" ? (
               <>
                 <label className="block text-sm font-semibold text-ink">
-                  Date of birth (first sign-in only)
+                  Date of birth
                   <input
+                    required
                     type="date"
                     value={dob}
                     onChange={(event) => setDob(event.target.value)}
                     className="mt-2 w-full rounded-xl border border-ink/15 px-4 py-3 outline-none focus:border-leaf"
                   />
                 </label>
+                <p className="text-xs leading-5 text-ink/55">
+                  Sign in with your Student ID or registered phone number and your date of birth.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs leading-5 text-ink/55">
+                  If phone sign-in is disabled, use the email registered with your teacher account.
+                </p>
                 <label className="block text-sm font-semibold text-ink">
-                  Password (after first sign-in)
+                  Password
                   <input
+                    required
                     type="password"
                     autoComplete="current-password"
                     value={password}
@@ -176,25 +188,10 @@ export default function LoginPage() {
                     className="mt-2 w-full rounded-xl border border-ink/15 px-4 py-3 outline-none focus:border-leaf"
                   />
                 </label>
-                <p className="text-xs leading-5 text-ink/55">
-                  Your date of birth is a one-time credential. You must set a private password after your first sign-in.
-                </p>
               </>
-            ) : (
-              <label className="block text-sm font-semibold text-ink">
-                Password
-                <input
-                  required
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  className="mt-2 w-full rounded-xl border border-ink/15 px-4 py-3 outline-none focus:border-leaf"
-                />
-              </label>
             )}
             {message && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{message}</p>}
-            <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-full bg-ink px-6 py-3.5 font-bold text-white hover:bg-leaf disabled:opacity-50">
+            <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-full bg-leaf px-6 py-3.5 font-bold text-white hover:bg-red-700 disabled:opacity-50">
               <GraduationCap size={18} aria-hidden="true" />
               {busy ? "Verifying…" : "Continue securely"}
             </button>

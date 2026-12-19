@@ -68,7 +68,7 @@ export function ChangePasswordForm() {
           className="mt-2 w-full rounded-xl border border-ink/15 px-4 py-3 outline-none focus:border-leaf" />
       </label>
       {message && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{message}</p>}
-      <button disabled={busy} className="rounded-full bg-ink px-6 py-3 font-bold text-white hover:bg-leaf disabled:opacity-50">
+      <button disabled={busy} className="rounded-full bg-leaf px-6 py-3 font-bold text-white hover:bg-red-700 disabled:opacity-50">
         {busy ? "Saving…" : "Set password and continue"}
       </button>
     </form>

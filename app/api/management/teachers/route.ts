@@ -84,11 +84,15 @@ export async function POST(request: NextRequest) {
   if (!body.password || body.password.length < 10) {
     return NextResponse.json({ error: "Teacher password must be at least 10 characters." }, { status: 400 });
   }
+  if (!body.email?.trim() || !body.email.includes("@")) {
+    return NextResponse.json({ error: "Enter a valid teacher email so they can sign in if phone login is disabled." }, { status: 400 });
+  }
 
   const { data: authData, error: authError } = await service.auth.admin.createUser({
     phone: body.phone.trim(),
     phone_confirm: true,
-    ...(body.email?.trim() ? { email: body.email.trim(), email_confirm: true } : {}),
+    email: body.email.trim(),
+    email_confirm: true,
     password: body.password,
     user_metadata: { account_type: "teacher", school_id: schoolId },
   });
@@ -198,7 +202,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "Enter the person's name, phone, designation, and a valid salary." }, { status: 400 });
     }
     let updateQuery = service.from("staff")
-      .select("id, user_id, school_id, employment_type")
+      .select("id, user_id, school_id, employment_type, phone")
       .eq("id", body.staffId);
     if (actor.role === "school_admin") updateQuery = updateQuery.eq("school_id", actor.school_id);
     const { data: person, error: lookupError } = await updateQuery.maybeSingle();
@@ -207,6 +211,9 @@ export async function PATCH(request: NextRequest) {
 
     if (person.employment_type === "teacher") {
       if (!person.user_id) return NextResponse.json({ error: "Teacher account is not linked to an active user." }, { status: 409 });
+      if (!body.email?.trim() || !body.email.includes("@")) {
+        return NextResponse.json({ error: "Enter a valid teacher email to keep email sign-in available." }, { status: 400 });
+      }
       if (body.password && body.password.length < 10) {
         return NextResponse.json({ error: "A new teacher password must be at least 10 characters." }, { status: 400 });
       }
@@ -215,13 +222,12 @@ export async function PATCH(request: NextRequest) {
         if (passwordError) return NextResponse.json({ error: passwordError.message }, { status: 500 });
       }
       const authUpdate: { phone?: string; phone_confirm?: boolean; email?: string; email_confirm?: boolean } = {
-        phone: body.phone.trim(),
-        phone_confirm: true,
+        email: body.email.trim(),
+        email_confirm: true,
+        ...(body.phone.trim() !== person.phone
+          ? { phone: body.phone.trim(), phone_confirm: true }
+          : {}),
       };
-      if (body.email?.trim()) {
-        authUpdate.email = body.email.trim();
-        authUpdate.email_confirm = true;
-      }
       const { error: authIdentityError } = await service.auth.admin.updateUserById(person.user_id, authUpdate);
       if (authIdentityError) return NextResponse.json({ error: authIdentityError.message }, { status: 500 });
     }

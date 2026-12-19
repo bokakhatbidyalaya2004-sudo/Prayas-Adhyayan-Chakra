@@ -1,5 +1,12 @@
 -- Run after portal_migration.sql.
 
+-- Admission fee lookup uses the service-role API route. Keep this grant
+-- explicit for databases created by older migrations.
+grant all on public.fee_structures, public.fee_breakdowns to service_role;
+grant select on public.fee_structures, public.fee_breakdowns to anon, authenticated;
+grant all on public.class_sections, public.students, public.admissions to service_role;
+grant select on public.students to authenticated;
+
 alter table public.admissions
   add column if not exists father_name text,
   add column if not exists mother_name text,
@@ -175,28 +182,30 @@ begin
   end if;
 
   if p_decision = 'approved' then
-    if admission_status <> 'approved' then
-      raise exception 'Approve the admission application before reviewing its payment';
+    if admission_status = 'declined' then
+      raise exception 'A declined application cannot have its payment approved';
     end if;
     select id into linked_student
       from public.students
       where admission_id = payment_row.admission_id and school_id = payment_row.school_id;
-    if not found then
+    if admission_status = 'approved' and not found then
       raise exception 'Approved student account was not found';
     end if;
 
-    insert into public.payments (
-      student_id, school_id, amount, payment_type, method, reference_number,
-      status, payment_date, submitted_by, reviewed_by, reviewed_at, review_note
-    )
-    values (
-      linked_student, payment_row.school_id, payment_row.amount, 'admission',
-      case when payment_row.method = 'cash' then 'cash' else 'upi' end,
-      payment_row.reference_number, 'approved', current_date,
-      (select auth.uid()), (select auth.uid()), now(),
-      nullif(trim(p_review_note), '')
-    )
-    returning id into recorded_payment;
+    if found then
+      insert into public.payments (
+        student_id, school_id, amount, payment_type, method, reference_number,
+        status, payment_date, submitted_by, reviewed_by, reviewed_at, review_note
+      )
+      values (
+        linked_student, payment_row.school_id, payment_row.amount, 'admission',
+        case when payment_row.method = 'cash' then 'cash' else 'upi' end,
+        payment_row.reference_number, 'approved', current_date,
+        (select auth.uid()), (select auth.uid()), now(),
+        nullif(trim(p_review_note), '')
+      )
+      returning id into recorded_payment;
+    end if;
 
     update public.admission_payments
       set status = 'approved',

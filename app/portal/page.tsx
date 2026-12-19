@@ -9,6 +9,7 @@ export default async function PortalPage() {
   if (!supabase) redirect("/login");
 
   const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError?.name === "AuthSessionMissingError") redirect("/login");
   if (userError) throw userError;
   if (!userData.user) redirect("/login");
 

@@ -36,6 +36,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "You cannot manage applications for another school." }, { status: 403 });
   }
 
+  const { data: admissionPayment, error: paymentLookupError } = await service
+    .from("admission_payments")
+    .select("id, amount, method, reference_number, status, payment_id, review_note")
+    .eq("admission_id", admission.id)
+    .maybeSingle();
+  if (paymentLookupError) return NextResponse.json({ error: paymentLookupError.message }, { status: 500 });
+  if (admissionPayment && admissionPayment.status !== "approved") {
+    return NextResponse.json({
+      error: "Confirm the admission fee payment before approving the application. Admission is confirmed only after payment approval.",
+    }, { status: 409 });
+  }
+  if (admissionPayment?.payment_id) {
+    return NextResponse.json({ error: "The admission payment is already recorded. Reload and verify the application." }, { status: 409 });
+  }
+
   const { data: classSection, error: sectionError } = await service
     .from("class_sections")
     .select("id, school_id, class_name, section_name")
@@ -58,11 +73,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Student ID can contain only letters, numbers, and hyphens." }, { status: 400 });
   }
   const authEmail = `student-${randomUUID()}@students.pacb.invalid`;
-  const initialPassword = randomBytes(32).toString("base64url");
   const { data: authData, error: authError } = await service.auth.admin.createUser({
     email: authEmail,
     email_confirm: true,
-    password: initialPassword,
     user_metadata: { account_type: "student", student_code: studentCode },
   });
   if (authError || !authData.user) {
@@ -100,7 +113,7 @@ export async function POST(request: NextRequest) {
     role: "student",
     school_id: admission.school_id,
     student_id: student.id,
-    must_change_password: true,
+    must_change_password: false,
     active: true,
   });
   if (profileError) {
@@ -110,6 +123,51 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: `${profileError.message} Account cleanup failed; contact support.` }, { status: 500 });
     }
     return NextResponse.json({ error: profileError.message }, { status: 409 });
+  }
+
+  let recordedPaymentId: string | null = null;
+  if (admissionPayment) {
+    const storedMethod = admissionPayment.method === "cash"
+      ? "cash"
+      : ["bank", "upi", "card"].includes(admissionPayment.method)
+        ? admissionPayment.method
+        : "upi";
+    const { data: recordedPayment, error: recordedPaymentError } = await service.from("payments").insert({
+      student_id: student.id,
+      school_id: admission.school_id,
+      amount: admissionPayment.amount,
+      payment_type: "admission",
+      method: storedMethod,
+      reference_number: admissionPayment.reference_number,
+      status: "approved",
+      submitted_by: actor.id,
+      reviewed_by: actor.id,
+      reviewed_at: new Date().toISOString(),
+      review_note: admissionPayment.review_note,
+    }).select("id").single();
+    if (recordedPaymentError || !recordedPayment) {
+      const studentCleanup = await service.from("students").delete().eq("id", student.id);
+      const authCleanup = await service.auth.admin.deleteUser(authData.user.id);
+      if (studentCleanup.error || authCleanup.error) {
+        return NextResponse.json({ error: `${recordedPaymentError?.message ?? "Admission payment could not be recorded."} Account cleanup failed; contact support.` }, { status: 500 });
+      }
+      return NextResponse.json({ error: recordedPaymentError?.message ?? "Admission payment could not be recorded." }, { status: 500 });
+    }
+    recordedPaymentId = recordedPayment.id;
+
+    const { error: linkPaymentError } = await service.from("admission_payments")
+      .update({ payment_id: recordedPayment.id })
+      .eq("id", admissionPayment.id)
+      .is("payment_id", null);
+    if (linkPaymentError) {
+      const paymentCleanup = await service.from("payments").delete().eq("id", recordedPayment.id);
+      const studentCleanup = await service.from("students").delete().eq("id", student.id);
+      const authCleanup = await service.auth.admin.deleteUser(authData.user.id);
+      if (paymentCleanup.error || studentCleanup.error || authCleanup.error) {
+        return NextResponse.json({ error: `${linkPaymentError.message} Account cleanup failed; contact support.` }, { status: 500 });
+      }
+      return NextResponse.json({ error: linkPaymentError.message }, { status: 409 });
+    }
   }
 
   const { data: decision, error: decisionError } = await service
@@ -124,9 +182,15 @@ export async function POST(request: NextRequest) {
     .select("id")
     .maybeSingle();
   if (decisionError || !decision) {
+    const paymentUnlink = recordedPaymentId
+      ? await service.from("admission_payments").update({ payment_id: null }).eq("id", admissionPayment?.id ?? "").eq("payment_id", recordedPaymentId)
+      : { error: null };
+    const paymentCleanup = recordedPaymentId
+      ? await service.from("payments").delete().eq("id", recordedPaymentId)
+      : { error: null };
     const studentCleanup = await service.from("students").delete().eq("id", student.id);
     const authCleanup = await service.auth.admin.deleteUser(authData.user.id);
-    if (studentCleanup.error || authCleanup.error) {
+    if (paymentUnlink.error || paymentCleanup.error || studentCleanup.error || authCleanup.error) {
       return NextResponse.json({ error: `${decisionError?.message ?? "Application was processed concurrently."} Account cleanup failed; contact support.` }, { status: 500 });
     }
     return NextResponse.json({ error: decisionError?.message ?? "Application was processed concurrently. Reload and verify its status." }, { status: 409 });
@@ -136,6 +200,6 @@ export async function POST(request: NextRequest) {
     studentCode,
     className: classSection.class_name,
     section: classSection.section_name,
-    message: "Student account approved. Give the student their ID and ask them to sign in with their date of birth once, then set a private password.",
+    message: "Admission confirmed and student account created. Give the student their ID; they can sign in with their registered date of birth.",
   });
 }

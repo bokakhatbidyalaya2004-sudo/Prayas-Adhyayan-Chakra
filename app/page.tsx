@@ -5,12 +5,26 @@ import {
   ArrowRight,
   ArrowUpRight,
   BookOpen,
+  Feather,
+  History,
   HeartHandshake,
+  Info,
   Landmark,
+  Layers3,
+  Monitor,
+  Music,
+  Newspaper,
+  Palette,
+  School,
+  ShoppingBag,
   Sparkles,
+  Users,
+  type LucideIcon,
 } from "lucide-react";
 import { NewsFeed } from "@/components/news-feed";
 import { SiteHeader } from "@/components/site-header";
+import { AchievementCarousel } from "@/components/achievement-carousel";
+import { ConfidentialResolutionDialog } from "@/components/confidential-resolution-dialog";
 import { portals } from "@/lib/portals";
 import type { NewsItem } from "@/lib/news";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -39,20 +53,38 @@ async function loadNews(): Promise<{
 const schools = portals.filter((portal) => portal.type === "school");
 const wings = portals.filter((portal) => portal.type === "wing");
 const initiatives = portals.filter((portal) => portal.type === "initiative");
+const wingIcons: Record<string, LucideIcon> = {
+  "computer-education-center": Monitor,
+  "bokakhat-chitrakala-bidyalay": Palette,
+  "sangeet-kala-academy": Music,
+  "prayas-kabya-kanon": Feather,
+};
 
 function SectionHeading({
   eyebrow,
+  eyebrowIcon: EyebrowIcon,
   title,
+  icon: Icon,
   copy,
 }: {
-  eyebrow: string;
+  eyebrow?: string;
+  eyebrowIcon?: LucideIcon;
   title: string;
+  icon?: LucideIcon;
   copy?: string;
 }) {
   return (
     <div className="mb-8 max-w-2xl">
-      <p className="text-xs font-bold uppercase tracking-[.2em] text-leaf">{eyebrow}</p>
-      <h2 className="mt-3 text-3xl font-bold tracking-tight text-ink sm:text-4xl">{title}</h2>
+      {eyebrow && (
+        <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[.2em] text-leaf">
+          {EyebrowIcon && <EyebrowIcon size={14} aria-hidden="true" />}
+          {eyebrow}
+        </p>
+      )}
+      <h2 className="mt-3 flex items-center gap-3 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
+        {Icon && <Icon className="h-6 w-6 shrink-0 text-leaf sm:h-8 sm:w-8" aria-hidden="true" />}
+        <span>{title}</span>
+      </h2>
       {copy && <p className="mt-3 leading-7 text-ink/65">{copy}</p>}
     </div>
   );
@@ -67,9 +99,11 @@ function PortalCard({
   tag?: string;
   compact?: boolean;
 }) {
+  const PortalIcon = portal.type === "wing" ? wingIcons[portal.slug] : undefined;
+
   return (
     <article className="group overflow-hidden rounded-3xl border border-ink/10 bg-white shadow-card transition hover:-translate-y-1">
-      <div className={`relative ${compact ? "h-20 sm:h-48" : "h-48"} overflow-hidden bg-[#e6e9df]`}>
+      <div className={`relative ${compact ? "h-20 sm:h-48" : "h-48"} overflow-hidden bg-[#fff7f7]`}>
         <Image
           src={portal.image}
           alt={portal.imageAlt ?? `${portal.name} logo`}
@@ -85,15 +119,18 @@ function PortalCard({
       </div>
       <div className={compact ? "p-2 sm:p-6" : "p-3 sm:p-6"}>
         {portal.meta && <p className={compact ? "text-[9px] font-semibold uppercase leading-3 text-leaf sm:text-xs sm:leading-normal sm:tracking-wide" : "text-xs font-semibold uppercase tracking-wide text-leaf"}>{portal.meta}</p>}
-        <h3 className={`mt-2 font-bold text-ink ${compact ? "text-[11px] leading-4 sm:text-xl sm:leading-normal" : "text-base sm:text-xl"}`}>{portal.name}</h3>
+        <h3 className={`mt-2 flex items-center gap-1.5 font-bold text-ink ${compact ? "text-[11px] leading-4 sm:text-xl sm:leading-normal" : "text-base sm:text-xl"}`}>
+          {PortalIcon && <PortalIcon size={compact ? 14 : 18} className="shrink-0 text-leaf" aria-hidden="true" />}
+          <span>{portal.name}</span>
+        </h3>
         <p className={`mt-2 text-ink/65 ${compact ? "line-clamp-4 text-[10px] leading-4 sm:min-h-[3.5rem] sm:line-clamp-none sm:text-sm sm:leading-6" : "min-h-[3.5rem] text-xs leading-5 sm:text-sm sm:leading-6"}`}>{portal.description}</p>
         <Link
           href={`/portals/${portal.slug}`}
           className={compact
-            ? "mt-3 inline-flex items-center gap-1 rounded-full bg-ink px-2 py-2 text-[10px] font-bold text-white transition hover:bg-leaf sm:mt-5 sm:gap-2 sm:px-5 sm:py-3 sm:text-sm"
-            : "mt-4 inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-2.5 text-xs font-bold text-white transition hover:bg-leaf sm:mt-5 sm:gap-2 sm:px-5 sm:py-3 sm:text-sm"}
+            ? "mt-3 inline-flex items-center gap-1 rounded-full bg-leaf px-2 py-2 text-[10px] font-bold text-white transition hover:bg-red-700 sm:mt-5 sm:gap-2 sm:px-5 sm:py-3 sm:text-sm"
+            : "mt-4 inline-flex items-center gap-1.5 rounded-full bg-leaf px-3 py-2.5 text-xs font-bold text-white transition hover:bg-red-700 sm:mt-5 sm:gap-2 sm:px-5 sm:py-3 sm:text-sm"}
         >
-          Enter {portal.type === "school" ? "school" : "portal"}
+          Enter
           <ArrowRight size={compact ? 12 : 14} aria-hidden="true" className="sm:h-4 sm:w-4" />
         </Link>
       </div>
@@ -126,7 +163,7 @@ export default async function HomePage() {
               <div className="mt-8 flex flex-wrap gap-3">
                 <Link
                   href="#about"
-                  className="inline-flex items-center gap-2 rounded-full bg-ink px-6 py-3.5 text-sm font-bold text-white transition hover:bg-leaf"
+                  className="inline-flex items-center gap-2 rounded-full bg-leaf px-6 py-3.5 text-sm font-bold text-white transition hover:bg-red-700"
                 >
                   Discover our work <ArrowRight size={17} aria-hidden="true" />
                 </Link>
@@ -153,29 +190,31 @@ export default async function HomePage() {
             <div className="relative mx-auto w-full max-w-[560px]">
               <div className="absolute -right-3 -top-4 h-28 w-28 rounded-full bg-saffron/25 blur-2xl" />
               <div className="absolute -bottom-5 -left-4 h-32 w-32 rounded-full bg-leaf/20 blur-2xl" />
-              <div className="relative rounded-[2rem] border-[10px] border-white shadow-2xl">
-                <Image
-                  src="/images/SCHOOLS/home.jpeg"
-                  alt="Students and community at a PACB school"
-                  width={960}
-                  height={720}
-                  priority
-                  className="h-[340px] w-full rounded-[1.35rem] object-cover sm:h-[440px]"
-                />
-                <div className="absolute bottom-4 left-4 right-4 rounded-2xl border border-white/60 bg-white/90 p-4 backdrop-blur sm:bottom-6 sm:left-6 sm:right-6 sm:p-5">
-                  <p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Community-led since 1996</p>
-                  <p className="mt-1 font-bold text-ink">Learning, culture, and a future built together.</p>
-                </div>
+              <div className="relative overflow-hidden rounded-[2rem] border-[10px] border-white shadow-2xl">
+                <AchievementCarousel />
+              </div>
+              <div className="pointer-events-none absolute -left-2 top-8 hidden items-center gap-3 rounded-2xl border border-white/80 bg-white/95 p-3 shadow-card sm:flex lg:-left-8">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-50 text-leaf">
+                  <BookOpen size={20} aria-hidden="true" />
+                </span>
+                <span className="pr-2">
+                  <span className="block text-xs font-bold text-ink">Learning for all</span>
+                  <span className="block text-[10px] text-ink/60">Rooted in community</span>
+                </span>
+              </div>
+              <div className="pointer-events-none absolute -bottom-4 right-3 hidden items-center gap-2 rounded-full border border-white/80 bg-white/95 px-4 py-2.5 shadow-card sm:flex">
+                <HeartHandshake size={18} className="text-leaf" aria-hidden="true" />
+                <span className="text-xs font-bold text-ink">Culture · Care · Opportunity</span>
               </div>
             </div>
           </div>
         </section>
 
-        <section id="news" className="section-anchor bg-[#eef1e8] py-16 sm:py-20">
+        <section id="news" className="section-anchor bg-[#fff7f7] py-16 sm:py-20">
           <div className="mx-auto max-w-7xl px-5 lg:px-8">
             <SectionHeading
-              eyebrow="From our community"
               title="News & stories"
+              icon={Newspaper}
               copy="Stories, videos, and school updates from Prayas Adhyayan Chakra."
             />
             <NewsFeed {...news} />
@@ -185,23 +224,34 @@ export default async function HomePage() {
         <section id="schools" className="section-anchor py-16 sm:py-20">
           <div className="mx-auto max-w-7xl px-5 lg:px-8">
             <SectionHeading
-              eyebrow="Learning close to home"
               title="Our schools"
+              icon={School}
               copy="Schools shaped around their communities, with dedicated teachers and learning that opens doors."
             />
             <div className="grid grid-cols-3 gap-2 sm:gap-5">
               {schools.map((school) => (
-                <PortalCard key={school.slug} portal={school} tag="PACB school" compact />
+                <PortalCard
+                  key={school.slug}
+                  portal={school.slug === "bokakhat-jatiya-bidyalay"
+                    ? {
+                      ...school,
+                      image: "/images/SCHOOLS/s1l.png",
+                      imageAlt: "Bokakhat Jatiya Bidyalay logo",
+                      imageFit: "contain",
+                    }
+                    : school}
+                  compact
+                />
               ))}
             </div>
           </div>
         </section>
 
-        <section id="wings" className="section-anchor bg-[#e9eee5] py-16 sm:py-20">
+        <section id="wings" className="section-anchor bg-[#fef2f2] py-16 sm:py-20">
           <div className="mx-auto max-w-7xl px-5 lg:px-8">
             <SectionHeading
-              eyebrow="Beyond the classroom"
               title="Our wings"
+              icon={Layers3}
               copy="Creative and cultural programs where young people can discover new ways to learn and express themselves."
             />
             <div className="grid grid-cols-2 gap-3 sm:gap-5 xl:grid-cols-4">
@@ -215,44 +265,47 @@ export default async function HomePage() {
         <section id="initiatives" className="section-anchor py-16 sm:py-20">
           <div className="mx-auto max-w-7xl px-5 lg:px-8">
             <SectionHeading
-              eyebrow="Ideas in action"
               title="E-commerce & initiatives"
+              icon={ShoppingBag}
               copy="Community projects supporting cultural preservation, progressive reading, and public dialogue."
             />
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+            <div className="grid grid-cols-3 gap-2 sm:gap-5">
               {initiatives.map((initiative) => (
-                <PortalCard key={initiative.slug} portal={initiative} tag="Explore initiative" />
+                <PortalCard key={initiative.slug} portal={initiative} compact />
               ))}
             </div>
           </div>
         </section>
 
-        <section id="about" className="section-anchor bg-ink py-16 text-white sm:py-20">
+        <section id="about" className="section-anchor bg-[#fef2f2] py-16 text-ink sm:py-20">
           <div className="mx-auto max-w-7xl px-5 lg:px-8">
             <div className="grid gap-12 lg:grid-cols-[.8fr_1.2fr]">
               <div>
-                <p className="text-xs font-bold uppercase tracking-[.2em] text-[#c5dbb9]">About Prayas</p>
+                <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[.2em] text-leaf">
+                  <Info size={14} aria-hidden="true" />
+                  About Prayas
+                </p>
                 <h2 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">A study circle that grew with its community.</h2>
-                <p className="mt-5 leading-7 text-white/75">
+                <p className="mt-5 leading-7 text-ink/70">
                   PACB began as a grassroots study circle serving rural areas
                   around Bokakhat, addressing the educational needs of
                   economically disadvantaged children.
                 </p>
-                <p className="mt-4 leading-7 text-white/75">
+                <p className="mt-4 leading-7 text-ink/70">
                   We are committed to preserving and promoting the languages
                   and cultures of Assam&apos;s diverse communities, with
                   particular attention to those historically marginalized and
                   discriminated against.
                 </p>
-                <p className="mt-4 leading-7 text-white/75">
+                <p className="mt-4 leading-7 text-ink/70">
                   Through our educational and cultural institutions, we work
                   with communities to improve socio-economic conditions while
                   celebrating their unique cultural heritage.
                 </p>
                 <div className="mt-8 flex flex-wrap gap-3">
-                  <span className="rounded-full border border-white/20 px-4 py-2 text-sm">Equality</span>
-                  <span className="rounded-full border border-white/20 px-4 py-2 text-sm">Justice</span>
-                  <span className="rounded-full border border-white/20 px-4 py-2 text-sm">Fraternity</span>
+                  <span className="rounded-full border border-leaf/20 bg-white px-4 py-2 text-sm">Equality</span>
+                  <span className="rounded-full border border-leaf/20 bg-white px-4 py-2 text-sm">Justice</span>
+                  <span className="rounded-full border border-leaf/20 bg-white px-4 py-2 text-sm">Fraternity</span>
                 </div>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -262,10 +315,10 @@ export default async function HomePage() {
                   { icon: HeartHandshake, title: "Community", text: "A community library and an art gallery." },
                   { icon: Landmark, title: "Public dialogue", text: "An in-house publication and a progressive book rally." },
                 ].map(({ icon: Icon, title, text }) => (
-                  <div key={title} className="rounded-3xl border border-white/15 bg-white/[.06] p-6">
-                    <Icon className="text-[#d6a64c]" size={24} aria-hidden="true" />
+                  <div key={title} className="rounded-3xl border border-leaf/10 bg-white p-6 shadow-card">
+                    <Icon className="text-leaf" size={24} aria-hidden="true" />
                     <h3 className="mt-5 text-lg font-bold">{title}</h3>
-                    <p className="mt-2 text-sm leading-6 text-white/70">{text}</p>
+                    <p className="mt-2 text-sm leading-6 text-ink/65">{text}</p>
                   </div>
                 ))}
               </div>
@@ -289,14 +342,14 @@ export default async function HomePage() {
           </div>
         </section>
 
-        <section className="bg-[#eef1e8] py-16 sm:py-20">
+        <section className="bg-[#fff7f7] py-16 sm:py-20">
           <div className="mx-auto max-w-7xl px-5 lg:px-8">
-            <SectionHeading eyebrow="Our journey" title="Growing with Bokakhat" />
+            <SectionHeading eyebrow="Our journey" eyebrowIcon={History} title="Growing with Bokakhat" />
             <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
               {[
                 ["1996", "A grassroots beginning", "PACB began as a grassroots study circle serving rural areas around Bokakhat, addressing the educational needs of economically disadvantaged children."],
                 ["Early work", "Opening doors to learning", "Early initiatives included awareness campaigns encouraging students to pursue formal education and textbook distribution drives for families unable to afford educational materials."],
-                ["2004", "A school takes shape", "A significant milestone came with the establishment of Bokakhat Jatiya Bidyalay, which has since grown into a network of schools."],
+                ["2005", "A school takes shape", "A significant milestone came with the establishment of Bokakhat Jatiya Bidyalay, which has since grown into a network of schools."],
                 ["Today", "Learning for every community", "These institutions serve impoverished communities in remote and riverine areas, using scientific and evidence-based educational practices to foster holistic student development."],
               ].map(([year, title, text]) => (
                 <article key={year} className="relative rounded-3xl border border-ink/10 bg-white p-6">
@@ -311,7 +364,7 @@ export default async function HomePage() {
 
         <section className="py-16 sm:py-20">
           <div className="mx-auto grid max-w-7xl gap-10 px-5 lg:grid-cols-2 lg:px-8">
-            <div className="overflow-hidden rounded-[2rem] bg-[#e9eee5]">
+            <div className="overflow-hidden rounded-[2rem] bg-[#fef2f2]">
               <Image
                 src="/images/SCHOOLS/home.jpeg"
                 alt="Bokakhat Jatiya Bidyalay campus"
@@ -324,13 +377,13 @@ export default async function HomePage() {
               <p className="text-xs font-bold uppercase tracking-[.2em] text-leaf">Our flagship institution</p>
               <h2 className="mt-3 text-3xl font-bold text-ink">Bokakhat Jatiya Bidyalay</h2>
               <p className="mt-5 leading-7 text-ink/70">
-                Established in 2004 near the Agaratoli range of Kaziranga
+                Established in 2005 near the Agaratoli range of Kaziranga
                 National Park, the school provides education from pre-primary
                 through Class XII. Students can pursue Science, Humanities,
                 and Commerce after matriculation.
               </p>
               <p className="mt-4 leading-7 text-ink/70">
-                The school serves over 580 students with 32 teachers and
+                The school serves 580 students with 32 teachers and
                 includes a science laboratory, computer lab, residential
                 facilities, and co-curricular learning in Satriya dance, music,
                 visual arts, and violin.
@@ -351,9 +404,9 @@ export default async function HomePage() {
           </div>
         </section>
 
-        <section className="bg-[#e9eee5] py-16 sm:py-20">
+        <section className="bg-[#fef2f2] py-16 sm:py-20">
           <div className="mx-auto max-w-7xl px-5 lg:px-8">
-            <SectionHeading eyebrow="People behind the work" title="Leadership" />
+            <SectionHeading title="Leadership" icon={Users} />
             <div className="grid gap-5 md:grid-cols-2">
               {[
                 {
@@ -375,7 +428,7 @@ export default async function HomePage() {
                     alt={person.name}
                     width={170}
                     height={190}
-                    className="h-48 w-full rounded-2xl object-cover object-top sm:h-44 sm:w-36"
+                    className="h-44 w-44 shrink-0 self-center rounded-full object-cover object-top"
                   />
                   <div className="self-center">
                     <p className="text-xs font-bold uppercase tracking-wide text-leaf">{person.role}</p>
@@ -388,8 +441,8 @@ export default async function HomePage() {
           </div>
         </section>
       </main>
-      <footer id="contact" className="bg-[#112b25] py-9 text-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-5 px-5 sm:flex-row sm:items-center sm:justify-between lg:px-8">
+      <footer id="contact" className="bg-[#DC2626] py-9 text-white">
+        <div className="mx-auto flex max-w-7xl flex-col gap-6 px-5 sm:flex-row sm:items-center sm:justify-between lg:px-8">
           <div className="flex items-center gap-3">
             <Image
               src="/images/Prayas/logo.jpg"
@@ -398,13 +451,14 @@ export default async function HomePage() {
               height={42}
               className="h-10 w-10 rounded-full object-cover"
             />
-            <p className="text-sm font-bold">Prayas Adhyayan Chakra <span className="block font-normal text-white/60">Bokakhat, Assam · Founded 1996</span></p>
+            <p className="text-sm font-bold">Prayas Adhyayan Chakra <span className="block font-normal text-white/80">Bokakhat, Assam · Founded 1996</span></p>
           </div>
-          <div className="flex gap-5 text-sm text-white/70">
-            <Link href="/login" className="hover:text-white">Portal login</Link>
-            <Link href="/admin" className="hover:text-white">Admin sign in</Link>
-            <Link href="/confidential" className="hover:text-white">Confidential area</Link>
-            <Link href="#home" className="hover:text-white">Back to top ↑</Link>
+          <div className="flex flex-wrap items-center gap-3 text-sm text-white">
+            <Link href="/login" className="rounded-full px-3 py-2 transition hover:bg-white/15">Portal login</Link>
+            <Link href="/admin" className="rounded-full px-3 py-2 transition hover:bg-white/15">Admin sign in</Link>
+            <Link href="/confidential" className="rounded-full px-3 py-2 transition hover:bg-white/15">Confidential area</Link>
+            <Link href="#home" className="rounded-full px-3 py-2 transition hover:bg-white/15">Back to top ↑</Link>
+            <ConfidentialResolutionDialog />
           </div>
         </div>
       </footer>

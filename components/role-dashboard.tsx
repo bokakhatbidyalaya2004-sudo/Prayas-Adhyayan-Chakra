@@ -30,7 +30,17 @@ import {
   X,
 } from "lucide-react";
 import { matchesAdmissionClass } from "@/lib/admissions";
+import type { AdmissionPdfAttachment } from "@/lib/admission-pdf";
+import {
+  academicStartYearForDate,
+  marchAnnualFeeDueDate,
+  monthlyFeeDueDate,
+  monthlyLateFine,
+  schoolCalendarDate,
+} from "@/lib/fees";
 import NewsAdministration from "@/components/news-administration";
+import { ChitrakalaAdmissionReview } from "@/components/chitrakala-admission-review";
+import { ChitrakalaArtworkAdmin } from "@/components/chitrakala-artwork-admin";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 
 type Row = Record<string, unknown>;
@@ -63,6 +73,7 @@ type DashboardData = {
   admissions: Row[];
   admissionDocuments: Row[];
   admissionPayments: Row[];
+  withdrawalRequests: Row[];
   payments: Row[];
   invoices: Row[];
   timetable: Row[];
@@ -79,7 +90,7 @@ type DashboardData = {
 
 const emptyData: DashboardData = {
   schools: [], wings: [], sections: [], students: [], staff: [], compensation: [],
-  admissions: [], admissionDocuments: [], admissionPayments: [], payments: [], invoices: [], timetable: [], subjects: [],
+  admissions: [], admissionDocuments: [], admissionPayments: [], withdrawalRequests: [], payments: [], invoices: [], timetable: [], subjects: [],
   expenses: [], notifications: [], documents: [], feeStructures: [],
   feeBreakdowns: [], orders: [], wingEnrollments: [], attendance: [],
 };
@@ -153,6 +164,10 @@ function sangeetFeeKey(className: string, instrument: string, feeType: string): 
 function currentAcademicYear(): string {
   const now = new Date();
   const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  return academicYearFromStart(startYear);
+}
+
+function academicYearFromStart(startYear: number): string {
   return `${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
 }
 const SCHOOL_ADMIN_SECTION_TITLES: Record<string, string> = {
@@ -167,6 +182,11 @@ const SCHOOL_ADMIN_SECTION_TITLES: Record<string, string> = {
   notifications: "Notification",
   rankers: "Rankers",
   news: "News",
+};
+const SCHOOL_LOGOS_BY_ID: Record<string, string> = {
+  "bokakhat-jatiya-bidyalay": "/images/SCHOOLS/s1l.png",
+  "mohuramukh-jatiya-bidyalay": "/images/SCHOOLS/s2l.jpg",
+  "brahmaputra-jatiya-bidyalay": "/images/SCHOOLS/s2l.jpg",
 };
 
 function value(row: Row, key: string): string {
@@ -194,28 +214,280 @@ function money(input: unknown): string {
   }).format(amount(input));
 }
 
-function escapeHtml(input: string): string {
-  return input.replace(/[&<>"']/g, (character) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    "\"": "&quot;",
-    "'": "&#39;",
-  })[character] ?? character);
-}
-
 function textDate(input: string): string {
   if (!input) return "—";
-  const date = new Date(input);
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(input);
+  const date = dateOnly
+    ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+    : new Date(input);
   return Number.isNaN(date.getTime())
     ? input
     : date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
+type ScheduledFee = {
+  id: string;
+  description: string;
+  period: string;
+  dueDate: string;
+  amount: number;
+  feeType: string;
+  lateFeeAmount?: number;
+  lateDays?: number;
+  invoiceId?: string;
+  paymentStatus?: string;
+  notConfigured?: boolean;
+  payable?: boolean;
+  availableIn?: string;
+  academicStartYear?: number;
+  sequenceOrder?: number;
+};
+
+function isSeniorSchoolClass(className: string): boolean {
+  return /^(XI|XII)-(SCIENCE|ARTS|COMMERCE)$/i.test(className);
+}
+
+function schoolClassProgression(className: string): string[] {
+  const seniorClass = /^(XI|XII)-(SCIENCE|ARTS|COMMERCE)$/i.exec(className.trim());
+  if (seniorClass) {
+    const stream = seniorClass[2].toUpperCase();
+    return seniorClass[1].toUpperCase() === "XI"
+      ? [`XI-${stream}`, `XII-${stream}`]
+      : [`XII-${stream}`];
+  }
+
+  const gradeIndex = SCHOOL_FEE_CLASS_OPTIONS.findIndex(
+    (grade) => grade.toLowerCase() === className.trim().toLowerCase(),
+  );
+  return gradeIndex >= 0 ? SCHOOL_FEE_CLASS_OPTIONS.slice(gradeIndex) : [className];
+}
+
+function feeScheduleReference(id: string): string {
+  return `fee-schedule|${id}`;
+}
+
+function scheduledPaymentLabel(payment: Row): string {
+  const [prefix, scheduleId] = value(payment, "reference_number").split("|");
+  if (prefix !== "fee-schedule" || !scheduleId) return "";
+  const [feeKey, period] = scheduleId.split(":");
+  if (feeKey === "monthly") {
+    const [year, month] = period.split("-").map(Number);
+    if (year && month) {
+      return `Monthly fee · ${new Date(year, month - 1, 1).toLocaleDateString("en-IN", { month: "long", year: "numeric" })}`;
+    }
+  }
+  if (feeKey === "yearly") {
+    const dueYear = Number(period.slice(0, 4));
+    const startYear = period.slice(5, 7) === "04" ? dueYear : dueYear - 1;
+    if (dueYear) return `Yearly fee · Academic year ${academicYearFromStart(startYear)}`;
+  }
+  const installment = feeKey.match(/^installment-(\d+)$/);
+  if (installment && period) {
+    return `Installment ${installment[1]} · Academic year ${period}`;
+  }
+  return "";
+}
+
+function paymentReferenceDetails(payment: Row): string {
+  const reference = value(payment, "reference_number");
+  return reference.startsWith("fee-schedule|")
+    ? reference.split("|").slice(2).join("|")
+    : reference;
+}
+
+function scheduledFeesForStudent(
+  scopeId: string,
+  scopeColumn: "school_id" | "wing_id",
+  className: string,
+  feeStructures: Row[],
+  feeBreakdowns: Row[],
+  invoices: Row[],
+  payments: Row[],
+  now: Date,
+  enrollmentDate: string,
+): ScheduledFee[] {
+  const schoolToday = schoolCalendarDate(now);
+  const currentAcademicStartYear = schoolToday.month >= 4 ? schoolToday.year : schoolToday.year - 1;
+  const hasInvoiceForPeriod = (feeType: string, year: number, month: number, excludeInstallments = false) =>
+    invoices.some((invoice) => {
+      const dueDate = value(invoice, "due_date");
+      return value(invoice, "fee_type") === feeType
+        && dueDate.startsWith(`${year}-${String(month + 1).padStart(2, "0")}-`)
+        && (!excludeInstallments || !/installment/i.test(value(invoice, "description")));
+    });
+  const relatedPayments = (id: string) => payments.filter((payment) => {
+    const reference = value(payment, "reference_number");
+    const marker = feeScheduleReference(id);
+    return reference === marker || reference.startsWith(`${marker}|`);
+  });
+  const paymentStatusFor = (id: string) => {
+    const related = relatedPayments(id);
+    if (related.some((payment) => value(payment, "status") === "approved")) return "approved";
+    return related.some((payment) => value(payment, "status") === "pending")
+      ? "pending"
+      : related.some((payment) => value(payment, "status") === "declined")
+        ? "declined"
+        : "";
+  };
+  const result: ScheduledFee[] = [];
+  const enrollmentCalendarDate = schoolCalendarDate(new Date(enrollmentDate));
+  const enrollmentAcademicStartYear = academicStartYearForDate(enrollmentCalendarDate.date);
+
+  for (const [gradeIndex, scheduledClassName] of schoolClassProgression(className).entries()) {
+    const academicStartYear = currentAcademicStartYear + gradeIndex;
+    const academicYear = academicYearFromStart(academicStartYear);
+    const payable = academicStartYear === currentAcademicStartYear;
+    const activeFees = feeStructures
+      .filter((fee) =>
+        value(fee, scopeColumn) === scopeId
+        && value(fee, "class_name") === scheduledClassName
+        && value(fee, "active") === "true",
+      )
+      .sort((left, right) => value(right, "academic_year").localeCompare(value(left, "academic_year")));
+    const monthlyFee = isSeniorSchoolClass(scheduledClassName)
+      ? undefined
+      : activeFees.find((fee) => value(fee, "fee_type") === "monthly");
+    const yearlyFee = activeFees.find((fee) => value(fee, "fee_type") === "yearly");
+    const nextAcademicYear = new Date(academicStartYear + 1, 3, 1);
+    const academicYearStart = new Date(academicStartYear, 3, 1);
+
+    if (monthlyFee && amount(monthlyFee.amount) > 0) {
+      const enrollmentMonthStart = new Date(
+        enrollmentCalendarDate.year,
+        enrollmentCalendarDate.month - 1,
+        1,
+      );
+      const monthCursor = enrollmentMonthStart > academicYearStart
+        ? enrollmentMonthStart
+        : academicYearStart;
+      while (monthCursor < nextAcademicYear) {
+        const year = monthCursor.getFullYear();
+        const month = monthCursor.getMonth();
+        const dueDate = monthlyFeeDueDate(year, month + 1);
+        const id = `monthly:${dueDate}`;
+        const paymentStatus = paymentStatusFor(id);
+        const enrolledAfterDueDate = scopeColumn === "wing_id" && dueDate < enrollmentCalendarDate.date;
+        if (!enrolledAfterDueDate && !hasInvoiceForPeriod("monthly", year, month) && paymentStatus !== "approved") {
+          const lateFine = monthlyLateFine(dueDate, schoolToday.date, enrollmentCalendarDate.date);
+          result.push({
+            id,
+            description: value(monthlyFee, "fee_name") || "Monthly fee",
+            period: `${monthCursor.toLocaleDateString("en-IN", { month: "long", year: "numeric" })} · Due ${textDate(dueDate)}`,
+            dueDate,
+            amount: amount(monthlyFee.amount) + lateFine.amount,
+            feeType: "monthly",
+            paymentStatus,
+            lateFeeAmount: lateFine.amount,
+            lateDays: lateFine.days,
+            payable,
+            availableIn: academicYear,
+          });
+        }
+        monthCursor.setMonth(monthCursor.getMonth() + 1);
+      }
+    }
+
+    if (!yearlyFee) continue;
+
+    const dueYear = academicStartYear + 1;
+    const dueDate = marchAnnualFeeDueDate(dueYear);
+    if (isSeniorSchoolClass(scheduledClassName)) {
+      const separateYearlyAmount = amount(yearlyFee.annual_fee_amount);
+      const yearlyId = `yearly:${dueDate}`;
+      const yearlyPaymentStatus = paymentStatusFor(yearlyId);
+      if (
+        academicStartYear !== enrollmentAcademicStartYear
+        && !hasInvoiceForPeriod("yearly", dueYear, 2, true)
+        && yearlyPaymentStatus !== "approved"
+      ) {
+        result.push({
+          id: yearlyId,
+          description: "Yearly fee",
+          period: `March ${dueYear} · Academic year ${academicYear}`,
+          dueDate,
+          amount: separateYearlyAmount,
+          feeType: "yearly",
+          paymentStatus: yearlyPaymentStatus,
+          notConfigured: separateYearlyAmount <= 0,
+          payable,
+          availableIn: academicYear,
+          academicStartYear,
+          sequenceOrder: 0,
+        });
+      }
+
+      const breakdowns = feeBreakdowns
+        .filter((line) => value(line, "fee_structure_id") === value(yearlyFee, "id"))
+        .sort((left, right) => value(left, "label").localeCompare(value(right, "label"), undefined, { numeric: true }));
+      for (const [index, breakdown] of breakdowns.entries()) {
+        const installmentLabel = value(breakdown, "label") || `Installment ${index + 1}`;
+        const installmentNumber = installmentLabel.match(/\d+/)?.[0] ?? String(index + 1);
+        const id = `installment-${installmentNumber}:${academicYear}`;
+        const dueMonth = Number(value(breakdown, "due_month"));
+        let installmentDueDate = `${academicStartYear}-04-01`;
+        if (dueMonth >= 1 && dueMonth <= 12) {
+          const installmentYear = dueMonth >= 4 ? academicStartYear : academicStartYear + 1;
+          const dueDay = Math.max(1, Number(value(breakdown, "due_day")) || 1);
+          installmentDueDate = `${installmentYear}-${String(dueMonth).padStart(2, "0")}-${String(dueDay).padStart(2, "0")}`;
+        }
+        const paymentStatus = paymentStatusFor(id);
+        const hasMatchingInvoice = invoices.some((invoice) => {
+          const description = value(invoice, "description").toLowerCase();
+          return value(invoice, "fee_type") === "yearly"
+            && description.includes(installmentLabel.toLowerCase())
+            && description.includes(academicYear.toLowerCase());
+        });
+        if (
+          amount(breakdown.amount) > 0
+          && !hasMatchingInvoice
+          && paymentStatus !== "approved"
+        ) {
+          result.push({
+            id,
+            description: installmentLabel,
+            period: `Academic year ${academicYear} · Due ${textDate(installmentDueDate)}`,
+            dueDate: installmentDueDate,
+            amount: amount(breakdown.amount),
+            feeType: "yearly",
+            paymentStatus,
+            payable,
+            availableIn: academicYear,
+            academicStartYear,
+            sequenceOrder: Number(installmentNumber),
+          });
+        }
+      }
+    } else if (
+      academicStartYear !== enrollmentAcademicStartYear
+      && amount(yearlyFee.amount) > 0
+    ) {
+      const id = `yearly:${dueDate}`;
+      const paymentStatus = paymentStatusFor(id);
+      if (!hasInvoiceForPeriod("yearly", dueYear, 2) && paymentStatus !== "approved") {
+        result.push({
+          id,
+          description: value(yearlyFee, "fee_name") || "Yearly fee",
+          period: `March ${dueYear} · Academic year ${academicYear}`,
+          dueDate,
+          amount: amount(yearlyFee.amount),
+          feeType: "yearly",
+          paymentStatus,
+          payable,
+          availableIn: academicYear,
+        });
+      }
+    }
+  }
+
+  return result.sort((left, right) =>
+    left.dueDate.localeCompare(right.dueDate) || left.id.localeCompare(right.id, undefined, { numeric: true }),
+  );
+}
+
 function ActionMessage({ children, error = false }: { children: string; error?: boolean }) {
   if (!children) return null;
   return (
-    <p role={error ? "alert" : "status"} className={`mt-4 rounded-xl px-4 py-3 text-sm ${error ? "bg-red-50 text-red-800" : "bg-[#eef3eb] text-ink"}`}>
+    <p role={error ? "alert" : "status"} className={`mt-4 rounded-xl px-4 py-3 text-sm ${error ? "bg-red-50 text-red-800" : "bg-[#fff5f6] text-ink"}`}>
       {children}
     </p>
   );
@@ -244,7 +516,7 @@ function Stat({ label, value: stat, icon: Icon }: { label: string; value: string
 }
 
 function Empty({ children = "Nothing to show yet." }: { children?: string }) {
-  return <p className="rounded-xl bg-[#f7f8f4] px-4 py-5 text-sm text-ink/55">{children}</p>;
+  return <p className="rounded-xl bg-[#ffffff] px-4 py-5 text-sm text-ink/55">{children}</p>;
 }
 
 function FormInput({
@@ -309,6 +581,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const [messageIsError, setMessageIsError] = useState(false);
   const [selectedSection, setSelectedSection] = useState("");
   const [selectedSlot, setSelectedSlot] = useState("");
+  const [attendanceStatuses, setAttendanceStatuses] = useState<Record<string, "present" | "absent">>({});
   const [selectedWing, setSelectedWing] = useState(profile.wing_id ?? "");
   const [selectedSchoolId, setSelectedSchoolId] = useState("");
   const [superadminSection, setSuperadminSection] = useState("overview");
@@ -324,6 +597,10 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const [computerEducationFees, setComputerEducationFees] = useState<Record<string, Record<string, string>>>({});
   const [studentColumnFilters, setStudentColumnFilters] = useState<Record<string, string>>({});
   const [openStudentColumnFilters, setOpenStudentColumnFilters] = useState<Record<string, boolean>>({});
+  const [selectedFeePaymentId, setSelectedFeePaymentId] = useState("");
+  const [feePaymentMethod, setFeePaymentMethod] = useState<"cash" | "razorpay">("cash");
+  const [feePaymentReference, setFeePaymentReference] = useState("");
+  const [withdrawalReason, setWithdrawalReason] = useState("");
   const [applicationNameFilter, setApplicationNameFilter] = useState("");
   const [applicationClassFilter, setApplicationClassFilter] = useState("");
   const [showApplicationNameFilter, setShowApplicationNameFilter] = useState(false);
@@ -354,6 +631,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       admissions,
       admissionDocuments: allData.admissionDocuments.filter((document) => admissionIds.has(value(document, "admission_id"))),
       admissionPayments: schoolRows(allData.admissionPayments),
+      withdrawalRequests: allData.withdrawalRequests.filter((request) => studentIds.has(value(request, "student_id"))),
       payments: schoolRows(allData.payments),
       invoices: allData.invoices.filter((invoice) => studentIds.has(value(invoice, "student_id"))),
       timetable: schoolRows(allData.timetable).filter((slot) => sectionIds.has(value(slot, "class_section_id"))),
@@ -397,20 +675,21 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
         : supabase.from("schools").select("id, name").eq("active", true).order("name")],
       ["wings", supabase.from("wings").select("id, name, kind").eq("active", true).order("name")],
       ["sections", supabase.from("class_sections").select("id, school_id, class_name, section_name, active").order("class_name").limit(300)],
-      ["students", fetchAllPages((from, to) => supabase.from("students").select("id, user_id, student_code, full_name, phone, guardian_name, guardian_phone, school_id, class_section_id, roll_number, admission_year, status, created_at").order("full_name").order("id").range(from, to))],
+      ["students", fetchAllPages((from, to) => supabase.from("students").select("id, user_id, admission_id, student_code, full_name, phone, date_of_birth, guardian_name, guardian_phone, school_id, wing_id, class_section_id, class_name, roll_number, admission_year, status, created_at").order("full_name").order("id").range(from, to))],
       ["staff", supabase.from("staff").select("id, user_id, school_id, wing_id, full_name, phone, email, designation, employment_type, approval_status, active").order("full_name").limit(500)],
       ["compensation", supabase.from("staff_compensation").select("staff_id, monthly_salary, effective_from").order("effective_from", { ascending: false }).limit(500)],
       ["admissions", fetchAllPages((from, to) => supabase.from("admissions").select("id, school_id, applicant_name, date_of_birth, phone, guardian_name, guardian_phone, requested_class, requested_stream, father_name, mother_name, gender, aadhaar_last4, caste_category, email, address, pin_code, father_guardian_income, mother_guardian_income, transport_required, hostel_required, class_x_details, stream_subjects, status, created_at").order("created_at", { ascending: false }).order("id").range(from, to))],
       ["admissionDocuments", supabase.from("admission_documents").select("id, admission_id, document_type, storage_path, created_at").order("created_at", { ascending: false }).limit(1000)],
       ["admissionPayments", supabase.from("admission_payments").select("id, admission_id, school_id, amount, method, reference_number, proof_path, status, created_at").order("created_at", { ascending: false }).limit(500)],
-      ["payments", supabase.from("payments").select("id, student_id, invoice_id, school_id, amount, payment_type, method, reference_number, status, payment_date, submitted_by, created_at").order("created_at", { ascending: false }).limit(500)],
-      ["invoices", supabase.from("student_invoices").select("id, student_id, fee_structure_id, fee_type, description, amount_due, due_date, status, created_at").order("due_date").limit(500)],
+      ["withdrawalRequests", supabase.from("student_withdrawal_requests").select("id, student_id, school_id, reason, status, reviewed_by, reviewed_at, created_at").order("created_at", { ascending: false }).limit(500)],
+      ["payments", supabase.from("payments").select("id, student_id, invoice_id, school_id, wing_id, amount, payment_type, method, reference_number, status, payment_date, submitted_by, created_at").order("created_at", { ascending: false }).limit(500)],
+      ["invoices", supabase.from("student_invoices").select("id, student_id, fee_structure_id, fee_type, description, amount_due, late_fee_amount, due_date, status, created_at").order("due_date").limit(500)],
       ["timetable", supabase.from("timetable_slots").select("id, school_id, class_section_id, subject_id, teacher_id, weekday, period_number, starts_at, ends_at, room").order("weekday").order("period_number").limit(500)],
       ["subjects", supabase.from("subjects").select("id, school_id, class_section_id, name").order("name").limit(500)],
       ["expenses", supabase.from("expenses").select("id, school_id, wing_id, description, category, amount, method, expense_date, created_at").order("expense_date", { ascending: false }).limit(500)],
       ["notifications", supabase.from("school_notifications").select("id, school_id, title, body, audience, published, created_at").order("created_at", { ascending: false }).limit(100)],
       ["documents", supabase.from("student_documents").select("id, student_id, document_type, title, storage_path, created_at").order("created_at", { ascending: false }).limit(200)],
-      ["feeStructures", fetchAllPages((from, to) => supabase.from("fee_structures").select("id, school_id, wing_id, class_name, fee_name, fee_type, amount, academic_year, active").order("academic_year", { ascending: false }).order("id").range(from, to))],
+      ["feeStructures", fetchAllPages((from, to) => supabase.from("fee_structures").select("id, school_id, wing_id, class_name, fee_name, fee_type, amount, annual_fee_amount, academic_year, active").order("academic_year", { ascending: false }).order("id").range(from, to))],
       ["feeBreakdowns", fetchAllPages((from, to) => supabase.from("fee_breakdowns").select("id, fee_structure_id, label, amount, due_month, due_day").order("due_month").order("id").range(from, to))],
       ["orders", supabase.from("ecommerce_orders").select("id, wing_id, customer_id, order_number, total_amount, payment_status, order_status, created_at").order("created_at", { ascending: false }).limit(500)],
       ["wingEnrollments", supabase.from("wing_enrollments").select("id, wing_id, student_id, status").limit(1000)],
@@ -515,6 +794,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       );
       nextSeniorFees[className] = {
         admission: admissionFee ? value(admissionFee, "amount") : "",
+        yearly: yearlyFee ? value(yearlyFee, "annual_fee_amount") : "",
       };
       for (let index = 0; index < SENIOR_INSTALLMENT_COLUMNS.length; index += 1) {
         const installment = SENIOR_INSTALLMENT_COLUMNS[index];
@@ -704,6 +984,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       feeType: string,
       feeName: string,
       feeAmount: number,
+      annualFeeAmount?: number,
     ): Promise<{ ids: string[]; error: string | null }> => {
       const academicYear = academicYearFor(className, feeType);
       const matching = schoolFeeStructures.some((fee) =>
@@ -716,7 +997,12 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       if (matching) {
         const { data: updated, error } = await supabase
           .from("fee_structures")
-          .update({ fee_name: feeName, amount: feeAmount, active: true })
+          .update({
+            fee_name: feeName,
+            amount: feeAmount,
+            active: true,
+            ...(annualFeeAmount === undefined ? {} : { annual_fee_amount: annualFeeAmount }),
+          })
           .eq("school_id", schoolId)
           .eq("class_name", className)
           .eq("fee_type", feeType)
@@ -738,6 +1024,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
           fee_name: feeName,
           fee_type: feeType,
           amount: feeAmount,
+          ...(annualFeeAmount === undefined ? {} : { annual_fee_amount: annualFeeAmount }),
           academic_year: academicYear,
           active: true,
           created_by: profile.id,
@@ -884,14 +1171,43 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       const installmentValues = SENIOR_INSTALLMENT_COLUMNS.map((column) =>
         sharedSeniorSchoolFees[className]?.[column.value]?.trim() ?? "",
       );
+      const yearlyFeeValue = sharedSeniorSchoolFees[className]?.yearly?.trim() ?? "";
       const filledInstallments = installmentValues.filter(Boolean).length;
+      const existingYearlyStructure = schoolFeeStructures.find((fee) =>
+        value(fee, "class_name") === className
+        && value(fee, "fee_type") === "yearly"
+        && value(fee, "active") === "true",
+      );
+      const existingInstallmentsUnchanged = existingYearlyStructure
+        && SENIOR_INSTALLMENT_COLUMNS.every((column, index) => {
+          const breakdown = allData.feeBreakdowns.find((line) =>
+            value(line, "fee_structure_id") === value(existingYearlyStructure, "id")
+            && value(line, "label") === `Installment ${index + 1}`,
+          );
+          return breakdown && value(breakdown, "amount") === installmentValues[index];
+        });
+      const keepsLegacyInstallments = !yearlyFeeValue
+        && filledInstallments === SENIOR_INSTALLMENT_COLUMNS.length
+        && !value(existingYearlyStructure ?? {}, "annual_fee_amount")
+        && Boolean(existingInstallmentsUnchanged);
       if (filledInstallments > 0 && filledInstallments < SENIOR_INSTALLMENT_COLUMNS.length) {
         setMessage(`Enter all three installment amounts for ${className}, or leave all three blank.`);
         setMessageIsError(true);
         return;
       }
-      if (filledInstallments === SENIOR_INSTALLMENT_COLUMNS.length) {
+      if (Boolean(yearlyFeeValue) !== (filledInstallments === SENIOR_INSTALLMENT_COLUMNS.length) && !keepsLegacyInstallments) {
+        setMessage(`Enter a separate yearly fee and all three installments for ${className}, or leave all four blank.`);
+        setMessageIsError(true);
+        return;
+      }
+      if (yearlyFeeValue && filledInstallments === SENIOR_INSTALLMENT_COLUMNS.length) {
+        const parsedYearlyFee = Number(yearlyFeeValue);
         const parsedAmounts = installmentValues.map(Number);
+        if (!Number.isFinite(parsedYearlyFee) || parsedYearlyFee < 0) {
+          setMessage(`Enter a valid non-negative yearly fee for ${className}.`);
+          setMessageIsError(true);
+          return;
+        }
         if (parsedAmounts.some((feeAmount) => !Number.isFinite(feeAmount) || feeAmount < 0)) {
           setMessage(`Enter valid non-negative installment amounts for ${className}.`);
           setMessageIsError(true);
@@ -907,6 +1223,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               "yearly",
               "Yearly fee",
               yearlyAmount,
+              parsedYearlyFee,
             );
             if (result.error) return result.error;
             for (const id of result.ids) {
@@ -1454,6 +1771,67 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     setBusy(false);
   }
 
+  async function submitStudentFeePayment(event: FormEvent<HTMLFormElement>, payment: ScheduledFee) {
+    event.preventDefault();
+    if (!supabase || !profile.student_id || (!profile.school_id && !profile.wing_id)) {
+      setMessage("Your student account is not linked to a school or program, so this payment cannot be submitted.");
+      setMessageIsError(true);
+      return;
+    }
+    if (feePaymentMethod === "razorpay") {
+      setMessage("Razorpay checkout is not available yet. Choose Cash to submit your payment for review.");
+      setMessageIsError(true);
+      return;
+    }
+    if (feePaymentMethod !== "cash" && !feePaymentReference.trim()) {
+      setMessage("Enter the payment reference number before submitting.");
+      setMessageIsError(true);
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) {
+        setMessage(sessionError?.message ?? "Sign in again to submit your payment.");
+        setMessageIsError(true);
+        return;
+      }
+
+      const response = await fetch("/api/portal/fees/pay", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${sessionData.session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          invoiceId: payment.invoiceId,
+          scheduledFeeId: payment.invoiceId ? undefined : payment.id,
+          method: feePaymentMethod,
+          reference: feePaymentReference.trim(),
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        setMessage(result.error ?? "The payment could not be submitted.");
+        setMessageIsError(true);
+        return;
+      }
+
+      setMessage(result.message ?? "Payment submitted for administrator review.");
+      setMessageIsError(false);
+      setSelectedFeePaymentId("");
+      setFeePaymentReference("");
+      await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The payment could not be submitted.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function decideAdmissionPayment(payment: Row, decision: "approved" | "declined") {
     if (!supabase) return;
     setBusy(true);
@@ -1468,6 +1846,60 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       setMessageIsError(true);
     } else {
       setMessage(`Admission payment ${decision}.`);
+      setMessageIsError(false);
+      await refresh();
+    }
+    setBusy(false);
+  }
+
+  async function submitWithdrawalRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const reason = withdrawalReason.trim();
+    if (!supabase || profile.role !== "student" || !profile.student_id || !profile.school_id) {
+      setMessage("Your student account is not linked to a school, so a withdrawal request cannot be submitted.");
+      setMessageIsError(true);
+      return;
+    }
+    if (!reason || reason.length > 2000) {
+      setMessage("Enter a reason for withdrawal (up to 2,000 characters).");
+      setMessageIsError(true);
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    const { error } = await supabase.from("student_withdrawal_requests").insert({
+      student_id: profile.student_id,
+      school_id: profile.school_id,
+      reason,
+      status: "pending",
+    });
+    if (error) {
+      setMessage(error.message);
+      setMessageIsError(true);
+    } else {
+      setWithdrawalReason("");
+      setMessage("Withdrawal request submitted. Your student account remains active until the school approves it.");
+      setMessageIsError(false);
+      await refresh();
+    }
+    setBusy(false);
+  }
+
+  async function decideWithdrawalRequest(request: Row, decision: "approved" | "declined") {
+    if (!supabase) return;
+    setBusy(true);
+    const { error } = await supabase.rpc("review_student_withdrawal_request", {
+      p_request_id: value(request, "id"),
+      p_decision: decision,
+    });
+    if (error) {
+      setMessage(error.message);
+      setMessageIsError(true);
+    } else {
+      setMessage(decision === "approved"
+        ? "Withdrawal approved. The student account is now inactive."
+        : "Withdrawal request declined.");
       setMessageIsError(false);
       await refresh();
     }
@@ -1585,78 +2017,63 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     window.open(signed.signedUrl, "_blank", "noopener,noreferrer");
   }
 
-  async function submitAttendance(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function saveAttendance() {
     if (!supabase || !selectedSection || !selectedSlot) {
       setMessage("Choose the class, section, and period first.");
       setMessageIsError(true);
       return;
     }
-    const form = new FormData(event.currentTarget);
-    const studentId = String(form.get("student_id") ?? "");
-    const attendanceStatus = String(form.get("status") ?? "");
+    if (!classRoster.length) {
+      setMessage("There are no students in this class section.");
+      setMessageIsError(true);
+      return;
+    }
     const { error: authError, data: userData } = await supabase.auth.getUser();
     if (authError || !userData.user) {
       setMessage(authError?.message ?? "Sign in again to continue.");
       setMessageIsError(true);
       return;
     }
+    const attendanceDate = schoolCalendarDate(new Date()).date;
+    const entries = classRoster.map((student) => {
+      const studentId = value(student, "id");
+      const status = attendanceStatuses[`${attendanceDate}:${selectedSlot}:${studentId}`]
+        ?? attendanceForStudent(studentId, selectedSlot, attendanceDate);
+      return {
+        student_id: studentId,
+        school_id: profile.school_id,
+        timetable_slot_id: selectedSlot,
+        attendance_date: attendanceDate,
+        status,
+        marked_by: userData.user.id,
+      };
+    });
     setBusy(true);
-    const { error } = await supabase.from("attendance").upsert({
-      student_id: studentId,
-      school_id: profile.school_id,
-      timetable_slot_id: selectedSlot,
-      attendance_date: new Date().toISOString().slice(0, 10),
-      status: attendanceStatus,
-      marked_by: userData.user.id,
-    }, { onConflict: "student_id,timetable_slot_id,attendance_date" });
+    const { error } = await supabase.from("attendance").upsert(entries, {
+      onConflict: "student_id,timetable_slot_id,attendance_date",
+    });
     if (error) {
       setMessage(error.message);
       setMessageIsError(true);
     } else {
-      setMessage("Attendance saved.");
+      setMessage(`Attendance saved for ${entries.length} students.`);
       setMessageIsError(false);
       await refresh();
     }
     setBusy(false);
   }
 
-  async function submitStudentPayment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!supabase || !profile.student_id || !profile.school_id) return;
-    const form = new FormData(event.currentTarget);
-    const invoice = data.invoices.find((item) => value(item, "id") === String(form.get("invoice_id") ?? ""));
-    if (!invoice) {
-      setMessage("Choose a valid fee invoice.");
-      setMessageIsError(true);
-      return;
-    }
-    const feeStructure = data.feeStructures.find((fee) => value(fee, "id") === value(invoice, "fee_structure_id"));
-    setBusy(true);
-    const { error } = await supabase.from("payments").insert({
-      student_id: profile.student_id,
-      invoice_id: value(invoice, "id"),
-      school_id: profile.school_id,
-      amount: amount(form.get("amount")),
-      payment_type: ["admission", "monthly", "yearly", "exam"].includes(value(invoice, "fee_type"))
-        ? value(invoice, "fee_type")
-        : ["admission", "monthly", "yearly", "exam"].includes(value(feeStructure ?? {}, "fee_type"))
-          ? value(feeStructure ?? {}, "fee_type")
-        : "other",
-      method: String(form.get("method") ?? "cash"),
-      reference_number: String(form.get("reference_number") ?? "").trim() || null,
-      submitted_by: profile.id,
-      status: "pending",
-    });
-    if (error) {
-      setMessage(error.message);
-      setMessageIsError(true);
-    } else {
-      setMessage("Payment submitted for school-admin review.");
-      setMessageIsError(false);
-      await refresh();
-    }
-    setBusy(false);
+  function attendanceForStudent(
+    studentId: string,
+    slotId: string,
+    attendanceDate: string,
+  ): "present" | "absent" {
+    const record = allData.attendance.find((item) =>
+      value(item, "student_id") === studentId
+      && value(item, "timetable_slot_id") === slotId
+      && value(item, "attendance_date") === attendanceDate,
+    );
+    return value(record ?? {}, "status") === "absent" ? "absent" : "present";
   }
 
   const isSchoolAdmin = profile.role === "school_admin";
@@ -1680,12 +2097,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const schoolAdminSchoolName = profile.school_id
     ? schoolsById.get(profile.school_id) ?? "School not assigned"
     : "School not assigned";
-  const schoolLogosByName = new Map([
-    ["bokakhat jatiya bidyalay", "/images/SCHOOLS/s1l.png"],
-    ["mohuramukh jatiya bidyalay", "/images/SCHOOLS/s2l.jpg"],
-    ["brahmaputra jatiya bidyalay", "/images/SCHOOLS/s2l.jpg"],
-  ]);
-  const schoolAdminSchoolLogo = schoolLogosByName.get(schoolAdminSchoolName.trim().toLowerCase());
+  const schoolAdminSchoolLogo = profile.school_id ? SCHOOL_LOGOS_BY_ID[profile.school_id] : undefined;
   const sectionName = (id: string) => {
     const section = classById.get(id);
     return section ? `${value(section, "class_name")} · ${value(section, "section_name")}` : "Class";
@@ -1698,9 +2110,12 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       studentAdmissionKey(value(admission, "school_id"), value(admission, "applicant_name"), value(admission, "phone")),
       admission,
     ]));
-  const studentAdmission = (student: Row) => approvedAdmissionByStudent.get(
-    studentAdmissionKey(value(student, "school_id"), value(student, "full_name"), value(student, "phone")),
-  ) ?? {};
+  const approvedAdmissionById = new Map(allData.admissions
+    .filter((admission) => value(admission, "status") === "approved")
+    .map((admission) => [value(admission, "id"), admission]));
+  const studentAdmission = (student: Row) => approvedAdmissionById.get(value(student, "admission_id"))
+    ?? approvedAdmissionByStudent.get(studentAdmissionKey(value(student, "school_id"), value(student, "full_name"), value(student, "phone")))
+    ?? {};
   const schoolAdminStudentColumns: Array<{ id: string; label: string; getValue: (student: Row, admission: Row) => string }> = [
     { id: "full_name", label: "Full name", getValue: (student) => value(student, "full_name") },
     { id: "father_name", label: "Father name", getValue: (student, admission) => value(admission, "father_name") || value(student, "guardian_name") },
@@ -1743,9 +2158,9 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     ? data.invoices
     : data.invoices.filter((invoice) => value(invoice, "student_id") === profile.student_id);
   const pendingPayments = data.payments.filter((payment) => value(payment, "status") === "pending");
-  const reviewablePayments = pendingPayments.filter((payment) => isSuperadmin || value(payment, "method") === "cash");
+  const reviewablePayments = pendingPayments;
   const schoolFeePayments = data.payments.filter((payment) => ["monthly", "yearly"].includes(value(payment, "payment_type")));
-  const visibleAdmissions = data.admissions;
+  const visibleAdmissions = data.admissions.filter((admission) => value(admission, "status") !== "approved");
   const filteredAdmissions = visibleAdmissions.filter((admission) =>
     value(admission, "applicant_name").toLowerCase().includes(applicationNameFilter.trim().toLowerCase())
     && (!applicationClassFilter || value(admission, "requested_class") === applicationClassFilter),
@@ -1753,66 +2168,337 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const applicationClassOptions = Array.from(new Set(visibleAdmissions.map((admission) => value(admission, "requested_class")).filter(Boolean))).sort();
   const admissionsById = new Map(data.admissions.map((admission) => [value(admission, "id"), admission]));
   const pendingAdmissionPayments = data.admissionPayments.filter((payment) => value(payment, "status") === "pending");
+  const schoolCalendarToday = schoolCalendarDate(new Date());
+  const schoolToday = schoolCalendarToday.date;
+  const currentAcademicStartYear = schoolCalendarToday.month >= 4
+    ? schoolCalendarToday.year
+    : schoolCalendarToday.year - 1;
+  const invoiceEnrollmentDate = (invoice: Row) => {
+    const linkedStudent = studentById.get(value(invoice, "student_id"));
+    const createdAt = value(linkedStudent ?? {}, "created_at");
+    return createdAt ? schoolCalendarDate(new Date(createdAt)).date : undefined;
+  };
+  const invoiceLateFine = (invoice: Row) => Math.max(
+    amount(invoice.late_fee_amount),
+    value(invoice, "fee_type") === "monthly"
+      ? monthlyLateFine(value(invoice, "due_date"), schoolToday, invoiceEnrollmentDate(invoice)).amount
+      : 0,
+  );
   const outstandingBalance = (invoice: Row) => Math.max(
     0,
-    amount(invoice.amount_due) - data.payments
+    amount(invoice.amount_due)
+      + invoiceLateFine(invoice)
+      - data.payments
       .filter((payment) => value(payment, "invoice_id") === value(invoice, "id") && value(payment, "status") === "approved")
       .reduce((sum, payment) => sum + amount(payment.amount), 0),
   );
+  const studentRecord = profile.role === "student"
+    ? data.students.find((student) => value(student, "id") === profile.student_id)
+    : undefined;
+  const studentClass = studentRecord
+    ? value(studentRecord, "class_name")
+      || value(classById.get(value(studentRecord, "class_section_id")) ?? {}, "class_name")
+    : "";
+  const studentClassLabel = studentRecord && value(studentRecord, "wing_id")
+    ? studentClass
+    : sectionName(value(studentRecord ?? {}, "class_section_id"));
+  const studentFeeScopeColumn = studentRecord && value(studentRecord, "wing_id") ? "wing_id" : "school_id";
+  const studentFeeScopeId = value(studentRecord ?? {}, studentFeeScopeColumn);
+  const studentAdmissionDate = value(studentRecord ?? {}, "created_at");
+  const studentAdmissionAcademicStartYear = studentAdmissionDate
+    ? academicStartYearForDate(schoolCalendarDate(new Date(studentAdmissionDate)).date)
+    : null;
+  const studentPayments = profile.student_id
+    ? data.payments.filter((payment) => value(payment, "student_id") === profile.student_id)
+    : [];
+  const studentWithdrawalRequest = profile.student_id
+    ? data.withdrawalRequests.find((request) => value(request, "student_id") === profile.student_id)
+    : undefined;
+  const studentClassFees = data.feeStructures
+    .filter((fee) =>
+      value(fee, studentFeeScopeColumn) === studentFeeScopeId
+      && value(fee, "class_name") === studentClass
+      && value(fee, "active") === "true",
+    )
+    .sort((left, right) => value(right, "academic_year").localeCompare(value(left, "academic_year")));
+  const studentYearlyFee = studentClassFees.find((fee) => value(fee, "fee_type") === "yearly");
+  const studentYearlyInstallmentCount = studentYearlyFee
+    ? data.feeBreakdowns.filter((line) => value(line, "fee_structure_id") === value(studentYearlyFee, "id")).length
+    : 0;
+  const separateYearlyFeeAmount = amount(studentYearlyFee?.annual_fee_amount);
+  const upcomingPaymentsDescription = isSeniorSchoolClass(studentClass) && studentYearlyFee
+    ? separateYearlyFeeAmount > 0
+      ? `Separate yearly fee ${money(separateYearlyFeeAmount)} is due every March after the admission year, in addition to ${studentYearlyInstallmentCount || 1} installment${studentYearlyInstallmentCount === 1 ? "" : "s"}.`
+      : "The separate yearly fee for later years has not been configured yet. Installment fees are listed separately."
+    : undefined;
+  const invoicePayments = visibleInvoices
+    .filter((invoice) => {
+      if (!["pending", "partial"].includes(value(invoice, "status"))) return false;
+      if (
+        studentAdmissionAcademicStartYear === null
+        || value(invoice, "fee_type") !== "yearly"
+        || /installment\s*\d+/i.test(value(invoice, "description"))
+      ) {
+        return true;
+      }
+      return academicStartYearForDate(value(invoice, "due_date")) !== studentAdmissionAcademicStartYear;
+    })
+    .map((invoice): ScheduledFee => {
+      const invoiceId = value(invoice, "id");
+      const dueDate = value(invoice, "due_date");
+      const invoiceAcademicStartYear = academicStartYearForDate(dueDate) ?? currentAcademicStartYear;
+      const invoiceAcademicYear = academicYearFromStart(invoiceAcademicStartYear);
+      const isAcademicFee = ["monthly", "yearly"].includes(value(invoice, "fee_type"));
+      const enrollmentDate = invoiceEnrollmentDate(invoice);
+      const lateFine = monthlyLateFine(dueDate, schoolToday, enrollmentDate);
+      const linkedPayments = studentPayments.filter((payment) => value(payment, "invoice_id") === invoiceId);
+      return {
+        id: `invoice:${invoiceId}`,
+        description: value(invoice, "description"),
+        period: `Due ${textDate(dueDate)}`,
+        dueDate,
+        amount: outstandingBalance(invoice),
+        feeType: value(invoice, "fee_type"),
+        lateFeeAmount: invoiceLateFine(invoice),
+        lateDays: lateFine.days,
+        invoiceId,
+        payable: !isAcademicFee || invoiceAcademicStartYear <= currentAcademicStartYear,
+        availableIn: invoiceAcademicYear,
+        academicStartYear: invoiceAcademicStartYear,
+        sequenceOrder: Number(/installment\s*(\d+)/i.exec(value(invoice, "description"))?.[1] ?? 0),
+        paymentStatus: linkedPayments.some((payment) => value(payment, "status") === "pending")
+          ? "pending"
+          : linkedPayments.some((payment) => value(payment, "status") === "declined")
+            ? "declined"
+            : "",
+      };
+    });
+  const upcomingPayments = [
+    ...invoicePayments,
+    ...(studentRecord && studentClass
+      ? scheduledFeesForStudent(
+        studentFeeScopeId,
+        studentFeeScopeColumn,
+        studentClass,
+        data.feeStructures,
+        data.feeBreakdowns,
+        visibleInvoices,
+        studentPayments,
+        new Date(),
+        value(studentRecord, "created_at"),
+      )
+      : []),
+  ].sort((left, right) => {
+    if (isSeniorSchoolClass(studentClass)) {
+      const academicYearOrder = (left.academicStartYear ?? 0) - (right.academicStartYear ?? 0);
+      if (academicYearOrder) return academicYearOrder;
+      const feeSequenceOrder = (left.sequenceOrder ?? 0) - (right.sequenceOrder ?? 0);
+      if (feeSequenceOrder) return feeSequenceOrder;
+    }
+    return left.dueDate.localeCompare(right.dueDate);
+  });
   const ownTeacherSlots = data.timetable.filter((slot) => value(slot, "teacher_id") === profile.staff_id);
   const classRoster = data.students.filter((student) => value(student, "class_section_id") === selectedSection);
   const currentPeriod = (
     name: "collections" | "expenses" | "net_cash" | "net_bank",
   ) => summary?.[name] ?? {};
-  const downloadAdmissionForm = (admission: Row) => {
-    const applicationFields: Array<[string, string]> = [
-      ["Applicant name", value(admission, "applicant_name")],
-      ["Requested class", value(admission, "requested_class")],
-      ["Requested stream", value(admission, "requested_stream") || "—"],
-      ["Date of birth", textDate(value(admission, "date_of_birth"))],
-      ["Gender", value(admission, "gender")],
-      ["Phone", value(admission, "phone")],
-      ["Email", value(admission, "email") || "—"],
-      ["Father", value(admission, "father_name")],
-      ["Mother", value(admission, "mother_name")],
-      ["Guardian", value(admission, "guardian_name")],
-      ["Address", value(admission, "address")],
-      ["PIN code", value(admission, "pin_code")],
-      ["Caste category", value(admission, "caste_category")],
-      ["Application status", value(admission, "status")],
-      ["Submitted", textDate(value(admission, "created_at"))],
-    ];
-    const rows = applicationFields.map(([label, item]) =>
-      `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(item || "—")}</td></tr>`,
-    ).join("");
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>PACB admission application</title><style>body{font:14px Arial,sans-serif;color:#17231b;margin:36px}h1{font-size:22px}p{color:#5f6e63}table{border-collapse:collapse;width:100%;margin-top:24px}th,td{border:1px solid #d6ded7;padding:10px;text-align:left;vertical-align:top}th{width:30%;background:#f3f6f3}@media print{body{margin:18mm}}</style></head><body><h1>Prayas Adhyayan Chakra</h1><p>Admission application record · ${escapeHtml(value(admission, "school_id"))}</p><table>${rows}</table><p>Private school record. Handle in accordance with PACB privacy procedures.</p></body></html>`;
-    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const savePdfDownload = (pdfBytes: Uint8Array, filename: string) => {
+    const pdfBuffer = new ArrayBuffer(pdfBytes.byteLength);
+    new Uint8Array(pdfBuffer).set(pdfBytes);
+    const blob = new Blob([pdfBuffer], { type: "application/pdf" });
     const url = URL.createObjectURL(blob);
     const link = window.document.createElement("a");
     link.href = url;
-    link.download = `PACB-application-${value(admission, "id").replace(/[^a-zA-Z0-9_-]/g, "") || "record"}.html`;
+    link.download = filename;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const downloadStudentRecord = (student: Row) => {
+  const downloadAdmissionForm = async (admission: Row) => {
+    if (!supabase) {
+      setMessage("Admission document downloads are unavailable until Supabase is configured.");
+      setMessageIsError(true);
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const { createAdmissionPdf } = await import("@/lib/admission-pdf");
+      const admissionId = value(admission, "id");
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) {
+        throw new Error(sessionError?.message ?? "Sign in again to download this application.");
+      }
+      const aadhaarResponse = await fetch(
+        `/api/management/admissions/${encodeURIComponent(admissionId)}/aadhaar`,
+        {
+          headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
+          cache: "no-store",
+        },
+      );
+      const aadhaarResult = await aadhaarResponse.json() as { aadhaarNumber?: unknown; error?: unknown };
+      if (!aadhaarResponse.ok) {
+        throw new Error(typeof aadhaarResult.error === "string" ? aadhaarResult.error : "The Aadhaar number could not be loaded.");
+      }
+      if (typeof aadhaarResult.aadhaarNumber !== "string") {
+        throw new Error("The full Aadhaar number was not returned for this application.");
+      }
+      const documents = data.admissionDocuments
+        .filter((document) => value(document, "admission_id") === admissionId)
+        .sort((left, right) => value(left, "document_type").localeCompare(value(right, "document_type")));
+      const proofPath = value(data.admissionPayments.find((payment) =>
+        value(payment, "admission_id") === admissionId,
+      ) ?? {}, "proof_path");
+      const admissionPayment = data.admissionPayments.find((payment) =>
+        value(payment, "admission_id") === admissionId,
+      ) ?? {};
+      const documentPaths = documents.map((document) => ({
+        path: value(document, "storage_path"),
+        type: value(document, "document_type"),
+      }));
+      if (proofPath && !documentPaths.some((document) => document.path === proofPath)) {
+        documentPaths.push({ path: proofPath, type: "payment_proof" });
+      }
+
+      const attachments: AdmissionPdfAttachment[] = [];
+      for (const document of documentPaths) {
+        const { data: file, error } = await supabase.storage.from("admission-files").download(document.path);
+        if (error || !file) {
+          throw new Error(`Could not download ${document.type.replaceAll("_", " ")}: ${error?.message ?? "file not found"}`);
+        }
+        attachments.push({
+          fileName: document.path.split("/").pop() ?? document.type,
+          documentType: document.type,
+          mimeType: file.type || (
+            document.path.toLowerCase().endsWith(".pdf")
+              ? "application/pdf"
+              : document.path.toLowerCase().endsWith(".png")
+                ? "image/png"
+                : "image/jpeg"
+          ),
+          bytes: new Uint8Array(await file.arrayBuffer()),
+        });
+      }
+
+      const classXDetails = objectValue(admission.class_x_details);
+      const classXMarks = objectValue(classXDetails.marks);
+      const classXSummary = [
+        value(classXDetails, "institute"),
+        value(classXDetails, "examination"),
+        value(classXDetails, "board"),
+        value(classXDetails, "year"),
+        value(classXDetails, "rollNumber") ? `Roll ${value(classXDetails, "rollNumber")}` : "",
+        ...Object.entries(classXMarks).flatMap(([subject, mark]) => (
+          mark === null || mark === undefined || String(mark).trim() === ""
+            ? []
+            : [`${subject.replaceAll("_", " ")}: ${String(mark)}`]
+        )),
+        value(classXDetails, "electiveName") ? `Elective: ${value(classXDetails, "electiveName")}` : "",
+      ].filter(Boolean).join(" · ");
+      const requestedClass = value(admission, "requested_class");
+      const requestedStream = value(admission, "requested_stream")
+        || requestedClass.match(/-(SCIENCE|COMMERCE|ARTS)$/i)?.[1]
+        || "";
+      const streamSubjects = Array.isArray(admission.stream_subjects)
+        ? admission.stream_subjects.filter((subject): subject is string => typeof subject === "string").join(", ")
+        : "";
+      const schoolId = value(admission, "school_id");
+      const schoolName = schoolId === profile.school_id
+        ? schoolAdminSchoolName
+        : schoolsById.get(schoolId) ?? schoolId;
+      const attachmentNames = documentPaths.map((document) => document.type.replaceAll("_", " ")).join(", ");
+      const pdfBytes = await createAdmissionPdf({
+        schoolName,
+        logoUrl: SCHOOL_LOGOS_BY_ID[schoolId],
+        fields: [
+          { section: "Application details", label: "Application reference", value: admissionId },
+          { section: "Application details", label: "Date submitted", value: textDate(value(admission, "created_at")) },
+          { section: "Applicant and family details", label: "Student full name", value: value(admission, "applicant_name"), fullWidth: true },
+          { section: "Applicant and family details", label: "Date of birth", value: textDate(value(admission, "date_of_birth")) },
+          { section: "Applicant and family details", label: "Gender", value: value(admission, "gender") },
+          { section: "Applicant and family details", label: "Aadhaar number", value: aadhaarResult.aadhaarNumber },
+          { section: "Applicant and family details", label: "Caste category", value: value(admission, "caste_category") },
+          { section: "Applicant and family details", label: "Phone number", value: value(admission, "phone") },
+          { section: "Applicant and family details", label: "Email", value: value(admission, "email") },
+          { section: "Applicant and family details", label: "Address", value: value(admission, "address"), fullWidth: true },
+          { section: "Applicant and family details", label: "PIN code", value: value(admission, "pin_code") },
+          { section: "Applicant and family details", label: "Father's name", value: value(admission, "father_name") },
+          { section: "Applicant and family details", label: "Mother's name", value: value(admission, "mother_name") },
+          { section: "Applicant and family details", label: "Guardian name", value: value(admission, "guardian_name") },
+          { section: "Applicant and family details", label: "Guardian phone", value: value(admission, "guardian_phone") },
+          { section: "Applicant and family details", label: "Father / guardian annual income", value: value(admission, "father_guardian_income") ? money(admission.father_guardian_income) : "" },
+          { section: "Applicant and family details", label: "Mother / guardian annual income", value: value(admission, "mother_guardian_income") ? money(admission.mother_guardian_income) : "" },
+          { section: "Admission and academic details", label: "Admission class", value: requestedClass },
+          { section: "Admission and academic details", label: "Stream", value: requestedStream },
+          ...(classXSummary ? [{
+            section: "Admission and academic details",
+            label: "Class X examination details",
+            value: classXSummary,
+            fullWidth: true,
+          }] : []),
+          ...(streamSubjects ? [{
+            section: "Admission and academic details",
+            label: "Selected stream subjects",
+            value: streamSubjects,
+            fullWidth: true,
+          }] : []),
+          { section: "Facilities and fee details", label: "Transport facility", value: value(admission, "transport_required") === "true" ? "Required" : "Not required" },
+          { section: "Facilities and fee details", label: "Hostel facility", value: value(admission, "hostel_required") === "true" ? "Required" : "Not required" },
+          { section: "Facilities and fee details", label: "Admission fee", value: value(admissionPayment, "amount") ? money(admissionPayment.amount) : "Not recorded" },
+          { section: "Facilities and fee details", label: "Payment method / reference", value: [value(admissionPayment, "method"), value(admissionPayment, "reference_number")].filter(Boolean).join(" · ") },
+          { section: "Facilities and fee details", label: "Payment status", value: value(admissionPayment, "status") || "Not submitted" },
+          { section: "Supporting documents", label: "Documents included on following pages", value: attachmentNames || "No uploaded documents", fullWidth: true },
+          { section: "Confirmation", label: "Declaration", value: "I confirm that the information provided is accurate and authorize PACB to use it for admission processing.", fullWidth: true },
+          { section: "Confirmation", label: "Application status", value: value(admission, "status") },
+        ],
+        attachments,
+      });
+      savePdfDownload(
+        pdfBytes,
+        `PACB-admission-${value(admission, "applicant_name").replace(/[^a-zA-Z0-9_-]/g, "-") || admissionId}.pdf`,
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The admission PDF could not be created.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const downloadStudentRecord = async (student: Row) => {
     const admission = studentAdmission(student);
-    const fields: Array<[string, string]> = [
-      ["Student ID", value(student, "student_code")],
-      ["School", schoolsById.get(value(student, "school_id")) ?? value(student, "school_id")],
-      ...schoolAdminStudentColumns.map(({ label, getValue }) => [label, getValue(student, admission)] as [string, string]),
-      ["Status", value(student, "status")],
-    ];
-    const rows = fields.map(([label, fieldValue]) =>
-      `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(fieldValue || "—")}</td></tr>`,
-    ).join("");
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>PACB student record</title><style>body{font:14px Arial,sans-serif;color:#17231b;margin:36px}h1{font-size:22px}p{color:#5f6e63}table{border-collapse:collapse;width:100%;margin-top:24px}th,td{border:1px solid #d6ded7;padding:10px;text-align:left;vertical-align:top}th{width:30%;background:#f3f6f3}@media print{body{margin:18mm}}</style></head><body><h1>Prayas Adhyayan Chakra</h1><p>Student record · ${escapeHtml(value(student, "school_id"))}</p><table>${rows}</table><p>Private school record. Aadhaar is masked for privacy.</p></body></html>`;
-    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = window.document.createElement("a");
-    link.href = url;
-    link.download = `PACB-student-${value(student, "student_code").replace(/[^a-zA-Z0-9_-]/g, "") || "record"}.html`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (value(admission, "id")) {
+      await downloadAdmissionForm(admission);
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const { createAdmissionPdf } = await import("@/lib/admission-pdf");
+      const schoolId = value(student, "school_id");
+      const pdfBytes = await createAdmissionPdf({
+        schoolName: schoolsById.get(schoolId) ?? schoolId,
+        logoUrl: SCHOOL_LOGOS_BY_ID[schoolId],
+        title: "STUDENT RECORD",
+        fields: [
+          { section: "Student details", label: "Student ID", value: value(student, "student_code") },
+          ...schoolAdminStudentColumns.map(({ label, getValue }) => ({
+            section: "Student details",
+            label,
+            value: getValue(student, admission),
+          })),
+          { section: "Student details", label: "Status", value: value(student, "status") },
+        ],
+        attachments: [],
+      });
+      savePdfDownload(
+        pdfBytes,
+        `PACB-student-${value(student, "student_code").replace(/[^a-zA-Z0-9_-]/g, "") || "record"}.pdf`,
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The student PDF could not be created.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
   };
   const schoolAdminSections = data.sections.filter((section) => isSuperadmin || value(section, "school_id") === profile.school_id);
   const classSectionGroups = new Map<string, { schoolId: string; className: string; sections: Row[] }>();
@@ -1920,11 +2606,11 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   }
 
   return (
-    <main className="min-h-screen bg-[#f1f3eb]">
+    <main className="min-h-screen bg-[#ffffff]">
       {!isSuperadmin && !isSchoolAdmin && <header className="border-b border-ink/10 bg-white">
         <div className={`mx-auto flex items-center justify-between gap-4 px-5 py-4 lg:px-8 ${isSuperadmin ? "max-w-none" : "max-w-7xl"}`}>
           <div className="flex items-center gap-3">
-            <div className="rounded-xl bg-[#e9eee5] p-2 text-leaf"><ShieldCheck size={23} aria-hidden="true" /></div>
+            <div className="rounded-xl bg-[#fff0f2] p-2 text-leaf"><ShieldCheck size={23} aria-hidden="true" /></div>
             <div>
               <p className="text-xs font-bold uppercase tracking-[.15em] text-leaf">{roleTitles[profile.role] ?? "PACB account"}</p>
               <p className="mt-0.5 text-sm font-semibold text-ink">{email}</p>
@@ -1953,7 +2639,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
         )}
         <div className={isSuperadmin ? "min-h-screen lg:grid lg:grid-cols-[280px_minmax(0,1fr)]" : isSchoolAdmin ? "min-h-screen lg:grid lg:grid-cols-[264px_minmax(0,1fr)]" : ""}>
           {isSuperadmin && (
-            <aside className="border-b border-white/10 bg-[#102d26] text-white lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-b-0 lg:border-r lg:border-[#dbe5dd]">
+            <aside className="border-b border-ink/10 bg-white text-ink lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-b-0 lg:border-r">
               <div className="flex h-full flex-col px-4 py-5 sm:px-5 lg:px-6 lg:py-7">
                 <div className="mb-7 hidden items-center gap-3 lg:flex">
                   <Image
@@ -1961,11 +2647,11 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     alt="Prayas Adhyayan Chakra logo"
                     width={44}
                     height={44}
-                    className="h-11 w-11 shrink-0 rounded-xl border border-white/20 object-cover"
+                    className="h-11 w-11 shrink-0 rounded-xl border border-ink/10 object-cover"
                   />
-                  <div><p className="text-sm font-bold leading-tight">Prayas Adhyayan Chakra</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[.2em] text-white/45">Superadmin workspace</p></div>
+                  <div><p className="text-sm font-bold leading-tight">Prayas Adhyayan Chakra</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[.2em] text-ink/45">Superadmin workspace</p></div>
                 </div>
-                <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[.2em] text-white/40 lg:block">Workspace</p>
+                <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[.2em] text-ink/45 lg:block">Workspace</p>
                 <nav aria-label="Superadmin sections" className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
                   {[
                     { id: "overview", label: "Dashboards", icon: LayoutDashboard },
@@ -1979,17 +2665,17 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     { id: "schools", label: "School operations", icon: Building2 },
                   ].map(({ id, label, icon: Icon }) => (
                     <button key={id} type="button" onClick={() => setSuperadminSection(id)} aria-current={superadminSection === id ? "page" : undefined}
-                      className={`group flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition ${superadminSection === id ? "border-white/20 bg-[#d9eee0] text-[#17382f] shadow-lg shadow-black/10" : "border-transparent text-white/65 hover:border-white/10 hover:bg-white/[.07] hover:text-white"}`}>
+                      className={`group flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition ${superadminSection === id ? "border-red-100 bg-red-50 text-red-700 shadow-sm" : "border-transparent text-ink/65 hover:border-red-100 hover:bg-red-50 hover:text-red-700"}`}>
                       <Icon size={18} aria-hidden="true" /><span>{label}</span>
                     </button>
                   ))}
                 </nav>
-                <div className="mt-auto hidden border-t border-white/10 pt-5 lg:block">
-                  <div className="mb-3 rounded-2xl border border-white/10 bg-white/[.04] px-3.5 py-3">
-                    <p className="text-[10px] font-bold uppercase tracking-[.16em] text-white/40">Signed in as</p>
-                    <p className="mt-1 truncate text-xs font-medium text-white/80">{email}</p>
+                <div className="mt-auto hidden border-t border-ink/10 pt-5 lg:block">
+                  <div className="mb-3 rounded-2xl border border-ink/10 bg-gray-50 px-3.5 py-3">
+                    <p className="text-[10px] font-bold uppercase tracking-[.16em] text-ink/45">Signed in as</p>
+                    <p className="mt-1 truncate text-xs font-medium text-ink/80">{email}</p>
                   </div>
-                  <Link href="/" className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-medium text-white/60 transition hover:bg-white/10 hover:text-white">
+                  <Link href="/" className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-medium text-ink/60 transition hover:bg-red-50 hover:text-red-700">
                     <ArrowLeft size={16} /> Return to public site
                   </Link>
                 </div>
@@ -1997,7 +2683,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             </aside>
           )}
           {isSchoolAdmin && (
-            <aside className="border-b border-black/10 bg-[#151515] text-white lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-b-0 lg:border-r lg:border-black/10">
+            <aside className="border-b border-ink/10 bg-white text-ink lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-b-0 lg:border-r">
               <div className="flex h-full flex-col px-4 py-5 sm:px-5 lg:px-6 lg:py-7">
                 <div className="mb-7 hidden items-center gap-3 lg:flex">
                   {schoolAdminSchoolLogo ? (
@@ -2006,17 +2692,17 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       alt={`${schoolAdminSchoolName} logo`}
                       width={44}
                       height={44}
-                      className="h-11 w-11 shrink-0 rounded-xl border border-white/20 bg-white p-0.5 object-contain"
+                      className="h-11 w-11 shrink-0 rounded-xl border border-ink/10 bg-white p-0.5 object-contain"
                     />
                   ) : (
-                    <span className="rounded-2xl bg-red-600 p-3 text-white shadow-lg shadow-red-950/30"><Building2 size={21} /></span>
+                    <span className="rounded-2xl bg-red-600 p-3 text-white shadow-lg shadow-red-950/10"><Building2 size={21} /></span>
                   )}
                   <div>
                     <p className="max-w-[170px] text-sm font-bold leading-tight">{schoolAdminSchoolName}</p>
-                    <p className="mt-1 text-[10px] font-semibold uppercase tracking-[.2em] text-white/45">Admin workspace</p>
+                    <p className="mt-1 text-[10px] font-semibold uppercase tracking-[.2em] text-ink/45">Admin workspace</p>
                   </div>
                 </div>
-                <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[.2em] text-white/40 lg:block">Workspace</p>
+                <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[.2em] text-ink/45 lg:block">Workspace</p>
                 <nav aria-label="School admin sections" className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
                   {[
                     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -2035,7 +2721,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       type="button"
                       onClick={() => setSchoolAdminSection(id)}
                       aria-current={schoolAdminSection === id ? "page" : undefined}
-                      className={`flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition ${schoolAdminSection === id ? "border-red-500 bg-red-600 text-white shadow-lg shadow-red-950/25" : "border-transparent text-white/65 hover:border-white/10 hover:bg-white/[.07] hover:text-white"}`}
+                      className={`flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition ${schoolAdminSection === id ? "border-red-100 bg-red-50 text-red-700 shadow-sm" : "border-transparent text-ink/65 hover:border-red-100 hover:bg-red-50 hover:text-red-700"}`}
                     >
                       <Icon size={18} aria-hidden="true" /><span>{label}</span>
                     </button>
@@ -2044,48 +2730,48 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     type="button"
                     onClick={() => setSchoolAdminSection("news")}
                     aria-current={schoolAdminSection === "news" ? "page" : undefined}
-                    className={`flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition ${schoolAdminSection === "news" ? "border-red-500 bg-red-600 text-white shadow-lg shadow-red-950/25" : "border-transparent text-white/65 hover:border-white/10 hover:bg-white/[.07] hover:text-white"}`}
+                    className={`flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition ${schoolAdminSection === "news" ? "border-red-100 bg-red-50 text-red-700 shadow-sm" : "border-transparent text-ink/65 hover:border-red-100 hover:bg-red-50 hover:text-red-700"}`}
                   >
                     <Newspaper size={18} aria-hidden="true" /><span>News</span>
                   </button>
                 </nav>
-                <div className="mt-auto hidden border-t border-white/10 pt-5 lg:block">
-                  <div className="mb-3 rounded-2xl border border-white/10 bg-white/[.04] px-3.5 py-3">
-                    <p className="text-[10px] font-bold uppercase tracking-[.16em] text-white/40">Assigned school</p>
-                    <p className="mt-1 text-xs font-medium text-white/80">{profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : "No school assigned"}</p>
-                    <p className="mt-2 truncate text-[11px] text-white/50">{email}</p>
+                <div className="mt-auto hidden border-t border-ink/10 pt-5 lg:block">
+                  <div className="mb-3 rounded-2xl border border-ink/10 bg-gray-50 px-3.5 py-3">
+                    <p className="text-[10px] font-bold uppercase tracking-[.16em] text-ink/45">Assigned school</p>
+                    <p className="mt-1 text-xs font-medium text-ink/80">{profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : "No school assigned"}</p>
+                    <p className="mt-2 truncate text-[11px] text-ink/55">{email}</p>
                   </div>
-                  <Link href="/" className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-medium text-white/60 transition hover:bg-white/10 hover:text-white">
+                  <Link href="/" className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-medium text-ink/60 transition hover:bg-red-50 hover:text-red-700">
                     <ArrowLeft size={16} aria-hidden="true" /> Return to public site
                   </Link>
                 </div>
               </div>
             </aside>
           )}
-          <section className={isSuperadmin || isSchoolAdmin ? "min-w-0 bg-[#f4f6f3] px-4 py-6 sm:px-7 lg:px-9 lg:py-8 xl:px-12" : ""}>
+          <section className={isSuperadmin || isSchoolAdmin ? "min-w-0 bg-[#fff7f8] px-4 py-6 sm:px-7 lg:px-9 lg:py-8 xl:px-12" : ""}>
             {isSchoolAdmin && schoolAdminSection !== "applications" && (
               <>
-                <div className="mb-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e1e8e2] bg-white px-4 py-3.5 shadow-sm sm:px-5">
+                <div className="mb-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#f1dfe2] bg-white px-4 py-3.5 shadow-sm sm:px-5">
                   <div className="flex items-center gap-3">
                     <div className="rounded-xl bg-red-50 p-2.5 text-red-600"><Building2 size={19} aria-hidden="true" /></div>
                     <div>
                       <p className="text-xs font-bold uppercase tracking-[.12em] text-[#414141]">School operations</p>
-                      <p className="mt-0.5 text-xs text-[#829087]">{profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : "School not assigned"} · {email}</p>
+                      <p className="mt-0.5 text-xs text-[#6b7280]">{profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : "School not assigned"} · {email}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button onClick={signOut} className="inline-flex items-center gap-2 rounded-xl border border-[#e5e9e5] px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:border-[#cbd8ce] hover:bg-[#f8faf8]">
+                    <button onClick={signOut} className="inline-flex items-center gap-2 rounded-xl border border-[#f1dfe2] px-3 py-2 text-sm font-semibold text-[#5b5563] transition hover:border-[#cbd8ce] hover:bg-[#fff7f8]">
                       <LogOut size={16} aria-hidden="true" /><span className="hidden sm:inline">Sign out</span>
                     </button>
                   </div>
                 </div>
-                <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#dfe5df] pb-5">
+                <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#f1dfe2] pb-5">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-[.18em] text-red-600">School management</p>
                     <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#171717] sm:text-4xl">
                       {SCHOOL_ADMIN_SECTION_TITLES[schoolAdminSection] ?? "School management"}
                     </h1>
-                    <p className="mt-2 text-sm text-[#6c7e73]">Records and actions are limited to your assigned school.</p>
+                    <p className="mt-2 text-sm text-[#6b7280]">Records and actions are limited to your assigned school.</p>
                   </div>
                   <span className="rounded-full border border-red-100 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700">
                     {profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : "School access required"}
@@ -2095,12 +2781,12 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             )}
             {isSuperadmin && (
               <>
-              <div className="mb-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e1e8e2] bg-white px-4 py-3.5 shadow-sm sm:px-5">
+              <div className="mb-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#f1dfe2] bg-white px-4 py-3.5 shadow-sm sm:px-5">
                 <div className="flex items-center gap-3">
-                  <div className="rounded-xl bg-[#edf5ef] p-2.5 text-[#287252]"><ShieldCheck size={19} aria-hidden="true" /></div>
+                  <div className="rounded-xl bg-red-50 p-2.5 text-[#DC2626]"><ShieldCheck size={19} aria-hidden="true" /></div>
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-[.12em] text-[#426650]">PACB management console</p>
-                    <p className="mt-0.5 text-xs text-[#829087]">Organization-wide administrator access</p>
+                    <p className="text-xs font-bold uppercase tracking-[.12em] text-[#DC2626]">PACB management console</p>
+                    <p className="mt-0.5 text-xs text-[#6b7280]">Organization-wide administrator access</p>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -2112,7 +2798,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       onChange={(event) => {
                         setSelectedSchoolId(event.target.value);
                       }}
-                      className="max-w-[190px] rounded-xl border border-[#dbe5dd] bg-white px-3 py-2 text-sm font-semibold text-[#29483a] outline-none transition focus:border-[#56836b] focus:ring-2 focus:ring-[#56836b]/15"
+                      className="max-w-[190px] rounded-xl border border-ink/15 bg-white px-3 py-2 text-sm font-semibold text-ink outline-none transition focus:border-[#DC2626] focus:ring-2 focus:ring-red-600/15"
                     >
                       <option value="">All Schools</option>
                       {data.schools.map((school) => (
@@ -2120,26 +2806,26 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       ))}
                     </select>
                   </label>
-                  <Link href="/" aria-label="Return to public site" className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:bg-[#f1f6f2]">
+                  <Link href="/" aria-label="Return to public site" className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#5b5563] transition hover:bg-[#fff7f8]">
                     <ArrowLeft size={16} aria-hidden="true" /><span className="hidden sm:inline">Public site</span>
                   </Link>
-                  <button onClick={signOut} className="inline-flex items-center gap-2 rounded-xl border border-[#e5e9e5] px-3 py-2 text-sm font-semibold text-[#52645a] transition hover:border-[#cbd8ce] hover:bg-[#f8faf8]">
+                  <button onClick={signOut} className="inline-flex items-center gap-2 rounded-xl border border-[#f1dfe2] px-3 py-2 text-sm font-semibold text-[#5b5563] transition hover:border-[#cbd8ce] hover:bg-[#fff7f8]">
                     <LogOut size={16} aria-hidden="true" /><span className="hidden sm:inline">Sign out</span>
                   </button>
                 </div>
               </div>
-              <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#dfe5df] pb-5">
+              <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#f1dfe2] pb-5">
                 <div>
-                  {!isSuperadminWingsView && <p className="text-xs font-bold uppercase tracking-[.18em] text-[#56836b]">Organization management</p>}
-                  <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#17382f] sm:text-4xl">
+                  {!isSuperadminWingsView && <p className="text-xs font-bold uppercase tracking-[.18em] text-[#DC2626]">Organization management</p>}
+                  <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
                     {{ overview: "Dashboards", students: "Students", admissions: "Transactions", schools: "School operations", admins: "Admins", "fee-setup": "Fee setup", wings: "Wings", "e-commerce": "E-commerce", news: "News" }[superadminSection]}
                   </h1>
-                  {!isSuperadminWingsView && <p className="mt-2 text-sm text-[#6c7e73]">
+                  {!isSuperadminWingsView && <p className="mt-2 text-sm text-[#6b7280]">
                     {selectedSchoolId ? schoolsById.get(selectedSchoolId) ?? "Selected school" : "All schools"}
                     {" · "}wing and commerce activity remains separately scoped
                   </p>}
                 </div>
-                {!isSuperadminWingsView && <div className="flex items-center gap-2 rounded-full border border-[#dbe5dd] bg-white px-3.5 py-2 text-xs font-semibold text-[#426650] shadow-sm">
+                {!isSuperadminWingsView && <div className="flex items-center gap-2 rounded-full border border-red-100 bg-white px-3.5 py-2 text-xs font-semibold text-[#DC2626] shadow-sm">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" /> Secure administrator session
                 </div>}
               </div>
@@ -2154,7 +2840,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               <>
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   <Stat label="Student ID" value={value(data.students[0] ?? {}, "student_code") || "—"} icon={GraduationCap} />
-                  <Stat label="Class / section" value={sectionName(value(data.students[0] ?? {}, "class_section_id"))} icon={BookOpen} />
+                  <Stat label="Class / section" value={studentClassLabel} icon={BookOpen} />
                   <Stat label="Pending fees" value={money(visibleInvoices.filter((invoice) => ["pending", "partial"].includes(value(invoice, "status"))).reduce((sum, invoice) => sum + outstandingBalance(invoice), 0))} icon={CircleDollarSign} />
                   <Stat label="Payments" value={String(data.payments.length)} icon={Banknote} />
                 </div>
@@ -2163,44 +2849,138 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     {data.students[0] ? (
                       <dl className="grid grid-cols-2 gap-4 text-sm">
                         <div><dt className="text-ink/50">Name</dt><dd className="mt-1 font-semibold text-ink">{value(data.students[0], "full_name")}</dd></div>
-                        <div><dt className="text-ink/50">Roll number</dt><dd className="mt-1 font-semibold text-ink">{value(data.students[0], "roll_number")}</dd></div>
+                        <div><dt className="text-ink/50">Course / class</dt><dd className="mt-1 font-semibold text-ink">{studentClassLabel}</dd></div>
+                        <div><dt className="text-ink/50">Student ID</dt><dd className="mt-1 font-semibold text-ink">{value(data.students[0], "student_code")}</dd></div>
                         <div><dt className="text-ink/50">Guardian</dt><dd className="mt-1 font-semibold text-ink">{value(data.students[0], "guardian_name")}</dd></div>
                         <div><dt className="text-ink/50">Contact</dt><dd className="mt-1 font-semibold text-ink">{value(data.students[0], "guardian_phone")}</dd></div>
                       </dl>
                     ) : <Empty>Student profile has not been linked yet.</Empty>}
                   </Panel>
-                  <Panel title="Request a fee payment review" description="Cash, bank, UPI, and card payments are recorded as pending until the school reviews them.">
-                    <form onSubmit={submitStudentPayment} className="grid gap-3 sm:grid-cols-2">
-                      <FormSelect label="Fee invoice" name="invoice_id" options={visibleInvoices.filter((invoice) => ["pending", "partial"].includes(value(invoice, "status")) && outstandingBalance(invoice) > 0).map((invoice) => ({ value: value(invoice, "id"), label: `${value(invoice, "description")} · ${money(outstandingBalance(invoice))}` }))} />
-                      <FormInput label="Amount (₹)" name="amount" type="number" min="1" />
-                      <FormSelect label="Payment method" name="method" options={["cash", "bank", "upi", "card"].map((item) => ({ value: item, label: item.toUpperCase() }))} />
-                      <FormInput label="Reference / receipt number" name="reference_number" required={false} />
-                      <button disabled={busy} className="rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50 sm:col-span-2">Submit for review</button>
-                    </form>
-                  </Panel>
+                  {profile.school_id && <Panel title="Withdrawal request" description="A withdrawal is official only after school administration approves it.">
+                    {value(studentWithdrawalRequest ?? {}, "status") === "pending" ? (
+                      <p className="text-sm text-ink/65">Your request is awaiting school review. Your student account remains active until approval.</p>
+                    ) : value(studentWithdrawalRequest ?? {}, "status") === "approved" ? (
+                      <p className="text-sm text-ink/65">Your withdrawal was approved and your student account is inactive.</p>
+                    ) : (
+                      <>
+                        {value(studentWithdrawalRequest ?? {}, "status") === "declined" && (
+                          <p className="mb-3 text-sm text-red-700">Your previous request was declined. You may submit a new request.</p>
+                        )}
+                        <form onSubmit={(event) => void submitWithdrawalRequest(event)} className="space-y-3">
+                          <label className="block text-sm font-semibold text-ink">
+                            Reason for leaving
+                            <textarea
+                              value={withdrawalReason}
+                              onChange={(event) => setWithdrawalReason(event.target.value)}
+                              maxLength={2000}
+                              required
+                              rows={4}
+                              className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-leaf"
+                            />
+                          </label>
+                          <button disabled={busy} className="rounded-full bg-leaf px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50">
+                            Submit withdrawal request
+                          </button>
+                        </form>
+                      </>
+                    )}
+                  </Panel>}
                   <Panel title="Previous payments">
                     {data.payments.length ? <div className="space-y-3">{data.payments.map((payment) => (
                       <div key={value(payment, "id")} className="flex items-center justify-between gap-3 border-b border-ink/10 pb-3 text-sm">
-                        <div><p className="font-semibold text-ink">{value(payment, "payment_type")} · {value(payment, "method")}</p><p className="mt-1 text-xs text-ink/50">{textDate(value(payment, "payment_date"))} · {value(payment, "status")}</p></div>
+                        <div><p className="font-semibold text-ink">{scheduledPaymentLabel(payment) || `${value(payment, "payment_type")} · ${value(payment, "method")}`}</p><p className="mt-1 text-xs text-ink/50">{value(payment, "method").toUpperCase()} · {textDate(value(payment, "payment_date"))} · {value(payment, "status")}</p></div>
                         <strong>{money(payment.amount)}</strong>
                       </div>
                     ))}</div> : <Empty>No payment records yet.</Empty>}
                   </Panel>
-                  <Panel title="Upcoming payments">
-                    {visibleInvoices.filter((invoice) => ["pending", "partial"].includes(value(invoice, "status"))).length ? (
-                      <div className="space-y-3">{visibleInvoices.filter((invoice) => ["pending", "partial"].includes(value(invoice, "status"))).map((invoice) => (
-                        <div key={value(invoice, "id")} className="flex items-center justify-between gap-3 border-b border-ink/10 pb-3 text-sm">
-                          <div><p className="font-semibold text-ink">{value(invoice, "description")}</p><p className="mt-1 text-xs text-ink/50">Due {textDate(value(invoice, "due_date"))}</p></div>
-                          <strong>{money(outstandingBalance(invoice))}</strong>
+                  <Panel title="Upcoming payments" description={upcomingPaymentsDescription}>
+                    {upcomingPayments.length ? (
+                      <div className="space-y-3">{upcomingPayments.map((payment) => (
+                        <div key={payment.id} className="border-b border-ink/10 pb-3 text-sm">
+                          <div className="flex items-center justify-between gap-3">
+                            <div><p className="font-semibold text-ink">{payment.description}</p><p className="mt-1 text-xs text-ink/50">{payment.period}</p></div>
+                            <div className="flex items-center gap-3">
+                              {payment.notConfigured ? (
+                                <span className="text-xs font-semibold text-amber-700">Not configured</span>
+                              ) : (
+                                <strong>{money(payment.amount)}</strong>
+                              )}
+                              {payment.notConfigured ? null : payment.paymentStatus === "pending" ? (
+                                <span className="text-xs font-semibold text-amber-700">Pending review</span>
+                              ) : payment.payable === false ? (
+                                <span className="text-xs font-semibold text-ink/55">Available in {payment.availableIn}</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setSelectedFeePaymentId(payment.id);
+                                    setFeePaymentMethod("cash");
+                                    setFeePaymentReference("");
+                                  }}
+                                  className="rounded-full bg-leaf px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                                >
+                                  Pay
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {payment.lateFeeAmount ? <p className="mt-1 text-xs font-medium text-red-700">Late fine: {money(payment.lateFeeAmount)} ({payment.lateDays} day{payment.lateDays === 1 ? "" : "s"} at ₹5/day)</p> : null}
+                          {payment.paymentStatus === "declined" && payment.payable !== false && <p className="mt-2 text-xs text-red-700">Previous payment was declined. You can submit again.</p>}
+                          {selectedFeePaymentId === payment.id && (
+                            <form onSubmit={(event) => void submitStudentFeePayment(event, payment)} className="mt-3 grid gap-3 rounded-xl bg-[#ffffff] p-3 sm:grid-cols-2">
+                              <p className="text-xs leading-5 text-ink/65 sm:col-span-2">Pay outside the portal, then submit the details for administrator review. This does not charge your account online.</p>
+                              <label className="block text-xs font-semibold text-ink">
+                                Payment method
+                                <select
+                                  value={feePaymentMethod}
+                                  onChange={(event) => {
+                                    const method = event.target.value;
+                                    if (method === "cash" || method === "razorpay") {
+                                      setFeePaymentMethod(method);
+                                    }
+                                  }}
+                                  className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white px-3 py-2 text-sm"
+                                >
+                                  <option value="cash">Cash</option>
+                                  <option value="razorpay" disabled>Razorpay (Coming soon)</option>
+                                </select>
+                              </label>
+                              <label className="block text-xs font-semibold text-ink">
+                                Payment reference {feePaymentMethod !== "cash" && <span aria-hidden="true">*</span>}
+                                <input
+                                  value={feePaymentReference}
+                                  onChange={(event) => setFeePaymentReference(event.target.value)}
+                                  required={feePaymentMethod !== "cash"}
+                                  maxLength={100}
+                                  placeholder={feePaymentMethod === "cash" ? "Optional" : "Enter receipt or transaction reference"}
+                                  className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white px-3 py-2 text-sm"
+                                />
+                              </label>
+                              <div className="flex gap-2 sm:col-span-2">
+                                <button disabled={busy} className="rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50">
+                                  {busy ? "Submitting…" : "Submit for review"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setSelectedFeePaymentId("")}
+                                  className="rounded-full border border-ink/15 px-4 py-2 text-xs font-bold text-ink disabled:opacity-50"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </form>
+                          )}
                         </div>
                       ))}</div>
-                    ) : <Empty>No upcoming fee invoices.</Empty>}
+                    ) : <Empty>No upcoming fee payments are scheduled.</Empty>}
                   </Panel>
                 </div>
                 <div className="grid gap-6 lg:grid-cols-2">
                   <Panel title="Weekly timetable">
                     {data.timetable.length ? <div className="space-y-3">{data.timetable.map((slot) => (
-                      <div key={value(slot, "id")} className="rounded-xl bg-[#f7f8f4] p-3 text-sm">
+                      <div key={value(slot, "id")} className="rounded-xl bg-[#ffffff] p-3 text-sm">
                         <strong className="text-leaf">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][Number(slot.weekday) - 1] ?? "Day"} · Period {value(slot, "period_number")}</strong>
                         <p className="mt-1 text-ink">{value(subjectById.get(value(slot, "subject_id")) ?? {}, "name")} · {value(slot, "starts_at")}–{value(slot, "ends_at")}</p>
                         <p className="text-xs text-ink/55">{value(staffById.get(value(slot, "teacher_id")) ?? {}, "full_name")} {value(slot, "room") ? `· ${value(slot, "room")}` : ""}</p>
@@ -2209,7 +2989,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                   </Panel>
                   <Panel title="Admit cards & marksheets" description="Documents are private and available only to your signed-in account.">
                     {data.documents.length ? <div className="space-y-3">{data.documents.map((document) => (
-                      <div key={value(document, "id")} className="flex items-center justify-between gap-3 rounded-xl bg-[#f7f8f4] p-3">
+                      <div key={value(document, "id")} className="flex items-center justify-between gap-3 rounded-xl bg-[#ffffff] p-3">
                         <div><p className="font-semibold text-ink">{value(document, "title")}</p><p className="text-xs text-ink/55">{value(document, "document_type").replace("_", " ")}</p></div>
                         <button onClick={() => void downloadDocument(document)} className="inline-flex items-center gap-2 text-sm font-bold text-leaf"><Download size={16} /> Download</button>
                       </div>
@@ -2239,7 +3019,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <button type="button" key={value(slot, "id")} onClick={() => {
                         setSelectedSlot(value(slot, "id"));
                         setSelectedSection(value(slot, "class_section_id"));
-                      }} className={`rounded-2xl border p-4 text-left ${selectedSlot === value(slot, "id") ? "border-leaf bg-[#eef3eb]" : "border-ink/10 bg-[#f7f8f4]"}`}>
+                      }} className={`rounded-2xl border p-4 text-left ${selectedSlot === value(slot, "id") ? "border-leaf bg-[#fff5f6]" : "border-ink/10 bg-[#ffffff]"}`}>
                         <p className="text-xs font-bold uppercase tracking-wide text-leaf">{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][Number(slot.weekday) - 1] ?? "Day"} · Period {value(slot, "period_number")}</p>
                         <p className="mt-2 font-bold text-ink">{value(subjectById.get(value(slot, "subject_id")) ?? {}, "name")}</p>
                         <p className="mt-1 text-sm text-ink/65">{sectionName(value(slot, "class_section_id"))}</p>
@@ -2248,7 +3028,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     ))}</div>
                   ) : <Empty>Your weekly timetable has not been assigned.</Empty>}
                 </Panel>
-                <Panel title="Take attendance" description="Choose one of your timetable periods, load its class roster, then mark the attendance status.">
+                <Panel title="Take attendance" description="Choose a class section and period. Mark each student present or absent, then save attendance for the full roster at once.">
                   <div className="mt-4 flex flex-wrap gap-3">
                     <select value={selectedSection} onChange={(event) => setSelectedSection(event.target.value)} className="rounded-xl border border-ink/15 bg-white px-3 py-2 text-sm">
                       <option value="">Select class section</option>
@@ -2260,18 +3040,47 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     </select>
                   </div>
                   {selectedSection && classRoster.length ? (
-                    <div className="mt-5 divide-y divide-ink/10">{classRoster.map((student) => (
-                      <form key={value(student, "id")} onSubmit={submitAttendance} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                        <div><p className="font-semibold text-ink">{value(student, "full_name")}</p><p className="text-xs text-ink/50">Roll {value(student, "roll_number")}</p></div>
-                        <input type="hidden" name="student_id" value={value(student, "id")} />
-                        <div className="flex items-center gap-2">
-                          <select name="status" className="rounded-lg border border-ink/15 bg-white px-2 py-2 text-sm">
-                            {["present", "absent", "late", "excused"].map((status) => <option key={status} value={status}>{status}</option>)}
-                          </select>
-                          <button disabled={busy} className="rounded-full bg-ink px-4 py-2 text-xs font-bold text-white">Save</button>
-                        </div>
-                      </form>
-                    ))}</div>
+                    <>
+                      <div className="mt-5 divide-y divide-ink/10">
+                        {classRoster.map((student) => {
+                          const studentId = value(student, "id");
+                          const attendanceDate = schoolCalendarDate(new Date()).date;
+                          const attendanceKey = `${attendanceDate}:${selectedSlot}:${studentId}`;
+                          const savedStatus = attendanceForStudent(studentId, selectedSlot, attendanceDate);
+                          const status = attendanceStatuses[attendanceKey] ?? savedStatus;
+                          return (
+                            <div key={studentId} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                              <div><p className="font-semibold text-ink">{value(student, "full_name")}</p><p className="text-xs text-ink/50">Roll {value(student, "roll_number")}</p></div>
+                              <div className="flex items-center gap-3">
+                                {(["present", "absent"] as const).map((option) => (
+                                  <label key={option} className="inline-flex cursor-pointer items-center gap-1.5 text-sm capitalize">
+                                    <input
+                                      type="radio"
+                                      name={`attendance-${studentId}`}
+                                      value={option}
+                                      checked={status === option}
+                                      onChange={() => setAttendanceStatuses((current) => ({
+                                        ...current,
+                                        [attendanceKey]: option,
+                                      }))}
+                                    />
+                                    {option}
+                                  </label>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || !selectedSlot}
+                        onClick={() => void saveAttendance()}
+                        className="mt-4 rounded-full bg-leaf px-5 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {busy ? "Saving…" : "Save attendance"}
+                      </button>
+                    </>
                   ) : <Empty>Select a class section to load its roster.</Empty>}
                 </Panel>
               </>
@@ -2309,7 +3118,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           type="button"
                           aria-pressed={summaryPeriod === period}
                           onClick={() => setSummaryPeriod(period)}
-                          className={`rounded-full px-3.5 py-2 text-xs font-bold transition ${summaryPeriod === period ? "bg-[#17382f] text-white" : "bg-[#f1f5f1] text-[#52645a] hover:bg-[#e6eee8]"}`}
+                          className={`rounded-full px-3.5 py-2 text-xs font-bold transition ${summaryPeriod === period ? "bg-[#DC2626] text-white" : "bg-red-50 text-ink/70 hover:bg-red-100"}`}
                         >
                           {label}
                         </button>
@@ -2324,17 +3133,17 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               <span className="text-xs text-ink/60">Collected {money(school.collections)} · Expenses {money(school.expenses)}</span>
                             </div>
                             <div className="space-y-2" aria-label={`${school.name} finance comparison`}>
-                              <div className="h-2.5 overflow-hidden rounded-full bg-[#edf1ed]" title={`Collections: ${money(school.collections)}`}>
-                                <div className="h-full rounded-full bg-[#287252] transition-[width]" style={{ width: `${(school.collections / maxSchoolFinanceAmount) * 100}%` }} />
+                              <div className="h-2.5 overflow-hidden rounded-full bg-[#f6ecee]" title={`Collections: ${money(school.collections)}`}>
+                                <div className="h-full rounded-full bg-[#DC2626] transition-[width]" style={{ width: `${(school.collections / maxSchoolFinanceAmount) * 100}%` }} />
                               </div>
-                              <div className="h-2.5 overflow-hidden rounded-full bg-[#edf1ed]" title={`Expenses: ${money(school.expenses)}`}>
+                              <div className="h-2.5 overflow-hidden rounded-full bg-[#f6ecee]" title={`Expenses: ${money(school.expenses)}`}>
                                 <div className="h-full rounded-full bg-[#cf5a52] transition-[width]" style={{ width: `${(school.expenses / maxSchoolFinanceAmount) * 100}%` }} />
                               </div>
                             </div>
                           </div>
                         ))}
                         <div className="flex flex-wrap gap-4 border-t border-ink/10 pt-4 text-xs font-semibold text-ink/65">
-                          <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-[#287252]" /> Collections</span>
+                          <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-[#DC2626]" /> Collections</span>
                           <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-[#cf5a52]" /> Expenses</span>
                         </div>
                       </div>
@@ -2350,7 +3159,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                         const cashNet = objectValue(school.net_cash);
                         const bankNet = objectValue(school.net_bank);
                         return (
-                          <div key={value(school, "school_id")} className="rounded-2xl bg-[#f7f8f4] p-4">
+                          <div key={value(school, "school_id")} className="rounded-2xl bg-[#ffffff] p-4">
                             <h3 className="font-bold text-ink">{value(school, "school_name")}</h3>
                             <p className="mt-2 text-sm text-ink/65">Students: <strong>{value(school, "students")}</strong> · Pending fees: <strong>{money(school.pending_fees)}</strong></p>
                             <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
@@ -2375,7 +3184,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     {summary?.wing_breakdown?.length ? (
                       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         {summary.wing_breakdown.map((wing) => (
-                          <div key={value(wing, "wing_id")} className="rounded-2xl bg-[#f7f8f4] p-4">
+                          <div key={value(wing, "wing_id")} className="rounded-2xl bg-[#ffffff] p-4">
                             <h3 className="font-bold text-ink">{value(wing, "wing_name")}</h3>
                             <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
                               <p className="text-ink/60">Active enrollments <strong className="block text-ink">{value(wing, "students")}</strong></p>
@@ -2394,7 +3203,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                   <Panel title="Collections & expenses by period">
                     <div className="grid grid-cols-2 gap-3 text-sm">
                       {(["day", "week", "month", "year"] as const).map((period) => (
-                        <div key={period} className="rounded-xl bg-[#f7f8f4] p-3">
+                        <div key={period} className="rounded-xl bg-[#ffffff] p-3">
                           <p className="font-bold capitalize text-ink">{period}</p>
                           <p className="mt-2 text-ink/60">Collection: <strong>{money(currentPeriod("collections")[period])}</strong></p>
                           <p className="mt-1 text-ink/60">Expense: <strong>{money(currentPeriod("expenses")[period])}</strong></p>
@@ -2409,7 +3218,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                   <Panel title="Net cash and bank by period">
                     <div className="grid grid-cols-2 gap-3 text-sm">
                       {(["day", "week", "month", "year"] as const).map((period) => (
-                        <div key={period} className="rounded-xl bg-[#f7f8f4] p-3">
+                        <div key={period} className="rounded-xl bg-[#ffffff] p-3">
                           <p className="font-bold capitalize text-ink">{period}</p>
                           <p className="mt-2 text-ink/60">Cash on hand <strong>{money(currentPeriod("net_cash")[period])}</strong></p>
                           <p className="mt-1 text-ink/60">Net bank <strong>{money(currentPeriod("net_bank")[period])}</strong></p>
@@ -2435,9 +3244,9 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     : true) && (
                   <>
                 {isSchoolAdmin && schoolAdminSection === "fee-payments" ? (
-                  <div className="overflow-x-auto rounded-2xl border border-[#e1e8e2] bg-white shadow-sm">
+                  <div className="overflow-x-auto rounded-2xl border border-[#f1dfe2] bg-white shadow-sm">
                     <table className="w-full min-w-[1050px] border-collapse text-left text-sm">
-                      <thead className="bg-[#f5f7f3] text-xs uppercase tracking-wide text-[#607166]">
+                      <thead className="bg-[#fff7f8] text-xs uppercase tracking-wide text-[#6b7280]">
                         <tr>
                           <th className="px-4 py-4">Date</th>
                           <th className="px-4 py-4">Full name</th>
@@ -2449,7 +3258,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           <th className="px-4 py-4">Approval</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#edf0ed]">
+                      <tbody className="divide-y divide-[#f6ecee]">
                         {schoolFeePayments.map((payment) => {
                           const student = studentById.get(value(payment, "student_id"));
                           const section = classById.get(value(student ?? {}, "class_section_id"));
@@ -2457,20 +3266,20 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           const method = value(payment, "method");
                           return (
                             <tr key={value(payment, "id")} className="align-top">
-                              <td className="whitespace-nowrap px-4 py-4 text-[#52645a]">{textDate(value(payment, "payment_date"))}</td>
-                              <td className="px-4 py-4 font-semibold text-[#1d2821]">{value(student ?? {}, "full_name") || "Student"}</td>
-                              <td className="px-4 py-4 text-[#35463a]">{value(section ?? {}, "class_name") || "—"}</td>
-                              <td className="px-4 py-4 text-[#35463a]">{value(section ?? {}, "section_name") || "—"}</td>
-                              <td className="px-4 py-4 text-[#35463a]">{value(student ?? {}, "roll_number") || "—"}</td>
-                              <td className="whitespace-nowrap px-4 py-4 font-semibold text-[#1d2821]">{money(payment.amount)}</td>
-                              <td className="px-4 py-4 font-medium uppercase text-[#35463a]">{method || "—"}</td>
+                              <td className="whitespace-nowrap px-4 py-4 text-[#5b5563]">{textDate(value(payment, "payment_date"))}</td>
+                              <td className="px-4 py-4 font-semibold text-ink">{value(student ?? {}, "full_name") || "Student"}</td>
+                              <td className="px-4 py-4 text-[#4b5563]">{value(section ?? {}, "class_name") || "—"}</td>
+                              <td className="px-4 py-4 text-[#4b5563]">{value(section ?? {}, "section_name") || "—"}</td>
+                              <td className="px-4 py-4 text-[#4b5563]">{value(student ?? {}, "roll_number") || "—"}</td>
+                              <td className="whitespace-nowrap px-4 py-4 font-semibold text-ink">{money(payment.amount)}</td>
+                              <td className="px-4 py-4 font-medium uppercase text-[#4b5563]">{method || "—"}</td>
                               <td className="px-4 py-4">
-                                <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${status === "approved" ? "bg-[#eef3eb] text-[#426650]" : status === "declined" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-800"}`}>
+                                <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${status === "approved" ? "bg-red-50 text-[#DC2626]" : status === "declined" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-800"}`}>
                                   {status || "Pending"}
                                 </span>
                                 {status === "pending" && method === "cash" && (
                                   <div className="mt-2 flex gap-2">
-                                    <button type="button" onClick={() => void decidePayment(payment, "approved")} disabled={busy} className="rounded-lg bg-[#287252] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50">Approve</button>
+                                    <button type="button" onClick={() => void decidePayment(payment, "approved")} disabled={busy} className="rounded-lg bg-[#DC2626] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50">Approve</button>
                                     <button type="button" onClick={() => void decidePayment(payment, "declined")} disabled={busy} className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-bold text-red-800 disabled:opacity-50">Decline</button>
                                   </div>
                                 )}
@@ -2479,36 +3288,36 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           );
                         })}
                         {!schoolFeePayments.length && (
-                          <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-[#748178]">No monthly or yearly fee payments found.</td></tr>
+                          <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-[#6b7280]">No monthly or yearly fee payments found.</td></tr>
                         )}
                       </tbody>
                     </table>
                   </div>
                 ) : isSchoolAdmin && schoolAdminSection === "applications" ? (
-                  <div className="overflow-x-auto rounded-2xl border border-[#e1e8e2] bg-white shadow-sm">
+                  <div className="overflow-x-auto rounded-2xl border border-[#f1dfe2] bg-white shadow-sm">
                     <table className="w-full min-w-[1050px] border-collapse text-left text-sm">
-                      <thead className="bg-[#f5f7f3] text-xs uppercase tracking-wide text-[#607166]">
+                      <thead className="bg-[#fff7f8] text-xs uppercase tracking-wide text-[#6b7280]">
                         <tr>
                           <th className="px-4 py-3">
                             <div className="flex items-center gap-2">
                               <span>Full name</span>
-                              <button type="button" aria-label="Filter by applicant name" aria-expanded={showApplicationNameFilter} onClick={() => setShowApplicationNameFilter((shown) => !shown)} className={`rounded-md p-1 transition ${showApplicationNameFilter || applicationNameFilter ? "bg-red-50 text-red-700" : "text-[#748178] hover:bg-white hover:text-[#35463a]"}`}>
+                              <button type="button" aria-label="Filter by applicant name" aria-expanded={showApplicationNameFilter} onClick={() => setShowApplicationNameFilter((shown) => !shown)} className={`rounded-md p-1 transition ${showApplicationNameFilter || applicationNameFilter ? "bg-red-50 text-red-700" : "text-[#6b7280] hover:bg-white hover:text-[#4b5563]"}`}>
                                 <Filter size={15} aria-hidden="true" />
                               </button>
                             </div>
                             {showApplicationNameFilter && (
-                              <input autoFocus type="search" value={applicationNameFilter} onChange={(event) => setApplicationNameFilter(event.target.value)} placeholder="Filter names" className="mt-2 w-40 rounded-lg border border-[#dce4dd] bg-white px-2.5 py-2 text-xs font-normal normal-case tracking-normal text-[#35463a] outline-none focus:border-[#287252]" />
+                              <input autoFocus type="search" value={applicationNameFilter} onChange={(event) => setApplicationNameFilter(event.target.value)} placeholder="Filter names" className="mt-2 w-40 rounded-lg border border-ink/15 bg-white px-2.5 py-2 text-xs font-normal normal-case tracking-normal text-ink outline-none focus:border-[#DC2626]" />
                             )}
                           </th>
                           <th className="px-4 py-3">
                             <div className="flex items-center gap-2">
                               <span>Applied class</span>
-                              <button type="button" aria-label="Filter by applied class" aria-expanded={showApplicationClassFilter} onClick={() => setShowApplicationClassFilter((shown) => !shown)} className={`rounded-md p-1 transition ${showApplicationClassFilter || applicationClassFilter ? "bg-red-50 text-red-700" : "text-[#748178] hover:bg-white hover:text-[#35463a]"}`}>
+                              <button type="button" aria-label="Filter by applied class" aria-expanded={showApplicationClassFilter} onClick={() => setShowApplicationClassFilter((shown) => !shown)} className={`rounded-md p-1 transition ${showApplicationClassFilter || applicationClassFilter ? "bg-red-50 text-red-700" : "text-[#6b7280] hover:bg-white hover:text-[#4b5563]"}`}>
                                 <Filter size={15} aria-hidden="true" />
                               </button>
                             </div>
                             {showApplicationClassFilter && (
-                              <select value={applicationClassFilter} onChange={(event) => setApplicationClassFilter(event.target.value)} className="mt-2 w-40 rounded-lg border border-[#dce4dd] bg-white px-2.5 py-2 text-xs font-normal normal-case tracking-normal text-[#35463a] outline-none focus:border-[#287252]">
+                              <select value={applicationClassFilter} onChange={(event) => setApplicationClassFilter(event.target.value)} className="mt-2 w-40 rounded-lg border border-ink/15 bg-white px-2.5 py-2 text-xs font-normal normal-case tracking-normal text-ink outline-none focus:border-[#DC2626]">
                                 <option value="">All classes</option>
                                 {applicationClassOptions.map((className) => <option key={className} value={className}>{className}</option>)}
                               </select>
@@ -2520,11 +3329,12 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           <th className="px-4 py-4">Actions</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#edf0ed]">
+                      <tbody className="divide-y divide-[#f6ecee]">
                         {filteredAdmissions.map((admission) => {
                           const admissionId = value(admission, "id");
                           const admissionPayment = data.admissionPayments.find((payment) => value(payment, "admission_id") === admissionId);
                           const isPending = value(admission, "status") === "pending";
+                          const admissionFeeConfirmed = !admissionPayment || value(admissionPayment, "status") === "approved";
                           const approvedStudent = data.students.find((student) =>
                             value(student, "school_id") === value(admission, "school_id")
                             && value(student, "full_name").trim().toLowerCase() === value(admission, "applicant_name").trim().toLowerCase(),
@@ -2537,27 +3347,27 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           return (
                             <tr key={admissionId} className="align-top">
                               <td className="px-4 py-4">
-                                <p className="font-bold text-[#1d2821]">{value(admission, "applicant_name")}</p>
-                                <p className="mt-1 text-xs text-[#748178]">{value(admission, "phone")}</p>
-                                <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold capitalize ${isPending ? "bg-amber-50 text-amber-800" : "bg-[#eef3eb] text-[#426650]"}`}>{value(admission, "status")}</span>
+                                <p className="font-bold text-ink">{value(admission, "applicant_name")}</p>
+                                <p className="mt-1 text-xs text-[#6b7280]">{value(admission, "phone")}</p>
+                                <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold capitalize ${isPending ? "bg-amber-50 text-amber-800" : "bg-red-50 text-[#DC2626]"}`}>{value(admission, "status")}</span>
                               </td>
-                              <td className="px-4 py-4 font-semibold text-[#35463a]">{value(admission, "requested_class")}</td>
+                              <td className="px-4 py-4 font-semibold text-[#4b5563]">{value(admission, "requested_class")}</td>
                               <td className="px-4 py-4">
-                                <p className="font-medium capitalize text-[#35463a]">{value(admissionPayment ?? {}, "method") || "Not recorded"}</p>
-                                <p className="mt-1 text-xs capitalize text-[#748178]">{value(admissionPayment ?? {}, "status") || "Not submitted"}</p>
+                                <p className="font-medium capitalize text-[#4b5563]">{value(admissionPayment ?? {}, "method") || "Not recorded"}</p>
+                                <p className="mt-1 text-xs capitalize text-[#6b7280]">{value(admissionPayment ?? {}, "status") || "Not submitted"}</p>
                               </td>
                               <td className="px-4 py-4">
                                 {isPending ? (
-                                  <select form={formId} name="class_section_id" required defaultValue="" className="w-full rounded-lg border border-[#dce4dd] bg-white px-2.5 py-2 text-xs">
+                                  <select form={formId} name="class_section_id" required defaultValue="" className="w-full rounded-lg border border-[#f1dfe2] bg-white px-2.5 py-2 text-xs">
                                     <option value="" disabled>Choose section</option>
                                     {matchingSections.map((section) => <option key={value(section, "id")} value={value(section, "id")}>{sectionName(value(section, "id"))}</option>)}
                                   </select>
-                                ) : <span className="text-[#52645a]">{approvedStudent ? sectionName(value(approvedStudent, "class_section_id")) : "—"}</span>}
+                                ) : <span className="text-[#5b5563]">{approvedStudent ? sectionName(value(approvedStudent, "class_section_id")) : "—"}</span>}
                               </td>
                               <td className="px-4 py-4">
                                 {isPending ? (
-                                  <input form={formId} name="roll_number" required placeholder="Assign roll" className="w-28 rounded-lg border border-[#dce4dd] px-2.5 py-2 text-xs" />
-                                ) : <span className="text-[#52645a]">{value(approvedStudent ?? {}, "roll_number") || "—"}</span>}
+                                  <input form={formId} name="roll_number" required placeholder="Assign roll" className="w-28 rounded-lg border border-[#f1dfe2] px-2.5 py-2 text-xs" />
+                                ) : <span className="text-[#5b5563]">{value(approvedStudent ?? {}, "roll_number") || "—"}</span>}
                               </td>
                               <td className="px-4 py-4">
                                 <div className="flex flex-wrap gap-2">
@@ -2567,12 +3377,12 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                                         event.preventDefault();
                                         void decideAdmission(admission, "approved", event.currentTarget);
                                       }}>
-                                        <button type="submit" disabled={busy || !matchingSections.length} className="rounded-lg bg-[#287252] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Approve</button>
+                                        <button type="submit" disabled={busy || !matchingSections.length || !admissionFeeConfirmed} className="rounded-lg bg-[#DC2626] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Approve</button>
                                       </form>
                                       <button type="button" disabled={busy} onClick={() => void decideAdmission(admission, "declined")} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-800 disabled:opacity-50">Decline</button>
                                     </>
                                   )}
-                                  <button type="button" onClick={() => downloadAdmissionForm(admission)} className="inline-flex items-center gap-1.5 rounded-lg border border-[#dce4dd] px-3 py-2 text-xs font-bold text-[#35463a]">
+                                  <button type="button" onClick={() => downloadAdmissionForm(admission)} className="inline-flex items-center gap-1.5 rounded-lg border border-[#f1dfe2] px-3 py-2 text-xs font-bold text-[#4b5563]">
                                     <Download size={14} aria-hidden="true" /> Download application
                                   </button>
                                 </div>
@@ -2581,18 +3391,19 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           );
                         })}
                         {!filteredAdmissions.length && (
-                          <tr><td colSpan={6} className="px-4 py-10 text-center text-sm text-[#748178]">{visibleAdmissions.length ? "No applications match these filters." : "No applications to display."}</td></tr>
+                          <tr><td colSpan={6} className="px-4 py-10 text-center text-sm text-[#6b7280]">{visibleAdmissions.length ? "No applications match these filters." : "No applications to display."}</td></tr>
                         )}
                       </tbody>
                     </table>
                   </div>
                 ) : <div className="grid gap-6 xl:grid-cols-2">
-                  {adminSectionVisible("admissions", "applications") && <Panel title="Admission applications" description="Review each application and its private documents, then assign a class/section and roll number.">
+                  {adminSectionVisible("admissions", "applications") && profile.role !== "wing_admin" && <Panel title="Admission applications" description="Review each application and its private documents, then assign a class/section and roll number.">
                     {visibleAdmissions.length ? <div className="space-y-4">{visibleAdmissions.map((admission) => {
                       const classXDetails = objectValue(admission.class_x_details);
                       const classXMarks = objectValue(classXDetails.marks);
                       const documents = data.admissionDocuments.filter((document) => value(document, "admission_id") === value(admission, "id"));
                       const admissionPayment = data.admissionPayments.find((payment) => value(payment, "admission_id") === value(admission, "id"));
+                      const admissionFeeConfirmed = !admissionPayment || value(admissionPayment, "status") === "approved";
                       const subjects = Array.isArray(admission.stream_subjects)
                         ? admission.stream_subjects.filter((subject): subject is string => typeof subject === "string")
                         : [];
@@ -2607,14 +3418,14 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                             <p className="mt-1 text-xs text-ink/55">Payment: {value(admissionPayment ?? {}, "method") || "Not recorded"} · {value(admissionPayment ?? {}, "status") || "Not submitted"}</p>
                           </div>
                           <div className="flex items-start gap-2">
-                            <span className="rounded-full bg-[#f1f5f1] px-2.5 py-1 text-xs font-semibold capitalize text-[#426650]">{value(admission, "status")}</span>
+                            <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold capitalize text-[#DC2626]">{value(admission, "status")}</span>
                             <button type="button" onClick={() => downloadAdmissionForm(admission)} className="inline-flex items-center gap-1.5 rounded-full border border-ink/15 px-3 py-1.5 text-xs font-bold text-ink">
                               <Download size={14} aria-hidden="true" /> Download
                             </button>
                           </div>
                         </div>
                         <p className="mt-2 text-xs text-ink/55">Submitted {textDate(value(admission, "created_at"))}</p>
-                        <details className="mt-3 rounded-xl bg-[#f7f8f4] p-3">
+                        <details className="mt-3 rounded-xl bg-[#ffffff] p-3">
                           <summary className="cursor-pointer text-sm font-bold text-leaf">Application details and documents</summary>
                           <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
                             <div><dt className="text-ink/50">Date of birth · gender</dt><dd className="mt-1 font-semibold text-ink">{textDate(value(admission, "date_of_birth"))} · {value(admission, "gender")}</dd></div>
@@ -2668,21 +3479,23 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           <input name="roll_number" required placeholder="Roll number" className="rounded-lg border border-ink/15 px-3 py-2 text-sm" />
                           <input name="student_code" placeholder="Student ID (optional)" className="rounded-lg border border-ink/15 px-3 py-2 text-sm" />
                           <div className="flex gap-2 sm:col-span-3">
-                            <button disabled={busy} className="inline-flex items-center gap-1 rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white"><Check size={14} /> Approve</button>
+                            <button disabled={busy || !admissionFeeConfirmed} className="inline-flex items-center gap-1 rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white disabled:opacity-50"><Check size={14} /> Approve</button>
                             <button type="button" disabled={busy} onClick={() => void decideAdmission(admission, "declined")} className="inline-flex items-center gap-1 rounded-full border border-red-200 px-4 py-2 text-xs font-bold text-red-800"><X size={14} /> Decline</button>
                           </div>
                         </form>}
                       </div>
                     );})}</div> : <Empty>No admission applications have been submitted.</Empty>}
                   </Panel>}
-                  {adminSectionVisible("admissions", "fee-payments") && <Panel title="Payment approvals" description={isSchoolAdmin ? "Approve cash payments after checking the receipt. Online payments await payment-provider integration." : "Review pending cash, bank, UPI, and card payment claims."}>
+                  {adminSectionVisible("admissions", "fee-payments") && <Panel title="Payment approvals" description="Review student-submitted payments. Verify cash receipts or payment references before approving.">
                     {reviewablePayments.length ? <div className="space-y-3">{reviewablePayments.map((payment) => {
                       const student = studentById.get(value(payment, "student_id"));
-                      return <div key={value(payment, "id")} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7f8f4] p-3">
+                      const invoice = data.invoices.find((item) => value(item, "id") === value(payment, "invoice_id"));
+                      return <div key={value(payment, "id")} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#ffffff] p-3">
                         <div>
                           <p className="font-semibold text-ink">{value(student ?? {}, "full_name") || "Student"} · {money(payment.amount)}</p>
-                          <p className="mt-1 text-xs text-ink/55">{sectionName(value(student ?? {}, "class_section_id"))} · Roll {value(student ?? {}, "roll_number") || "—"}</p>
-                          <p className="mt-1 text-xs text-ink/55">{value(payment, "payment_type")} · {value(payment, "method").toUpperCase()} · {value(data.invoices.find((invoice) => value(invoice, "id") === value(payment, "invoice_id")) ?? {}, "description") || "Fee"} · {textDate(value(payment, "payment_date"))}</p>
+                          <p className="mt-1 text-xs text-ink/55">{value(student ?? {}, "class_name") || sectionName(value(student ?? {}, "class_section_id"))} · Roll {value(student ?? {}, "roll_number") || "—"}</p>
+                          <p className="mt-1 text-xs text-ink/55">{value(payment, "payment_type")} · {value(payment, "method").toUpperCase()} · {scheduledPaymentLabel(payment) || value(invoice ?? {}, "description") || "Fee"} · {textDate(value(payment, "payment_date"))}</p>
+                          {paymentReferenceDetails(payment) && <p className="mt-1 text-xs text-ink/55">Reference: {paymentReferenceDetails(payment)}</p>}
                         </div>
                         <div className="flex gap-2">
                           <button onClick={() => void decidePayment(payment, "approved")} disabled={busy} className="rounded-full bg-leaf px-3 py-2 text-xs font-bold text-white">Approve</button>
@@ -2702,22 +3515,23 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               <div className="flex flex-wrap items-start justify-between gap-2">
                                 <div>
                                   <p className="font-bold text-ink">{value(student ?? {}, "full_name") || "Student"} · {money(payment.amount)}</p>
-                                  <p className="mt-1 text-xs text-ink/60">{sectionName(value(student ?? {}, "class_section_id"))} · Roll {value(student ?? {}, "roll_number") || "—"}</p>
+                                  <p className="mt-1 text-xs text-ink/60">{value(student ?? {}, "class_name") || sectionName(value(student ?? {}, "class_section_id"))} · Roll {value(student ?? {}, "roll_number") || "—"}</p>
                                 </div>
-                                <span className="rounded-full bg-[#f1f5f1] px-2.5 py-1 text-xs font-semibold capitalize text-[#426650]">{value(payment, "status")}</span>
+                                <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold capitalize text-[#DC2626]">{value(payment, "status")}</span>
                               </div>
-                              <p className="mt-2 text-xs text-ink/60">{value(payment, "payment_type")} · {value(payment, "method").toUpperCase()} · {value(invoice ?? {}, "description") || "Fee"} · {textDate(value(payment, "payment_date"))}</p>
+                              <p className="mt-2 text-xs text-ink/60">{value(payment, "payment_type")} · {value(payment, "method").toUpperCase()} · {scheduledPaymentLabel(payment) || value(invoice ?? {}, "description") || "Fee"} · {textDate(value(payment, "payment_date"))}</p>
+                              {paymentReferenceDetails(payment) && <p className="mt-1 text-xs text-ink/60">Reference: {paymentReferenceDetails(payment)}</p>}
                             </div>
                           );
                         })}
                       </div>
                     ) : <Empty>No student fee payments have been recorded.</Empty>}
                   </Panel>}
-                  {adminSectionVisible("admissions", "applications") && <Panel title="Admission payment approvals" description="Admission fees are recorded in the school collection totals after approval. Approve the application first.">
+                  {adminSectionVisible("admissions", "applications") && profile.role !== "wing_admin" && <Panel title="Admission payment approvals" description="Confirm the admission fee here first. Only then can the application be approved and the student account created.">
                     {pendingAdmissionPayments.length ? <div className="space-y-3">{pendingAdmissionPayments.map((payment) => {
                       const admission = admissionsById.get(value(payment, "admission_id"));
                       const proof = data.admissionDocuments.find((document) => value(document, "storage_path") === value(payment, "proof_path"));
-                      return <div key={value(payment, "id")} className="rounded-xl bg-[#f7f8f4] p-3">
+                      return <div key={value(payment, "id")} className="rounded-xl bg-[#ffffff] p-3">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div>
                             <p className="font-semibold text-ink">{value(admission ?? {}, "applicant_name") || "Applicant"} · {money(payment.amount)}</p>
@@ -2726,7 +3540,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           </div>
                           <div className="flex gap-2">
                             {proof && <button type="button" onClick={() => void openAdmissionDocument(proof)} disabled={busy} className="rounded-full border border-ink/15 px-3 py-2 text-xs font-bold text-ink">Proof</button>}
-                            <button onClick={() => void decideAdmissionPayment(payment, "approved")} disabled={busy || value(admission ?? {}, "status") !== "approved"} className="rounded-full bg-leaf px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Approve</button>
+                            <button onClick={() => void decideAdmissionPayment(payment, "approved")} disabled={busy || value(admission ?? {}, "status") === "declined"} className="rounded-full bg-leaf px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Approve payment</button>
                             <button onClick={() => void decideAdmissionPayment(payment, "declined")} disabled={busy} className="rounded-full border border-red-200 px-3 py-2 text-xs font-bold text-red-800">Decline</button>
                           </div>
                         </div>
@@ -2762,7 +3576,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       {isSuperadmin && <FormSelect label="School" name="school_id" options={data.schools.map((school) => ({ value: value(school, "id"), label: value(school, "name") }))} />}
                       <FormInput label="Teacher name" name="full_name" />
                       <FormInput label="Phone number" name="phone" type="tel" />
-                      <FormInput label="Email (optional)" name="email" type="email" required={false} />
+                      <FormInput label="Email (required as phone-login fallback)" name="email" type="email" />
                       <FormInput label="Initial password" name="password" type="password" min="10" />
                       <FormInput label="Designation / subject" name="designation" />
                       <FormInput label="Monthly salary (₹)" name="salary" type="number" min="0" required={false} />
@@ -2795,7 +3609,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               }} className="absolute right-0 top-full z-20 mt-2 grid w-[min(34rem,90vw)] gap-3 rounded-xl border border-ink/10 bg-white p-3 shadow-xl sm:grid-cols-2">
                                 <FormInput label="Name" name="full_name" defaultValue={value(staff, "full_name")} />
                                 <FormInput label="Phone" name="phone" type="tel" defaultValue={value(staff, "phone")} />
-                                <FormInput label="Email" name="email" type="email" required={false} defaultValue={value(staff, "email")} />
+                                <FormInput label="Email (required as phone-login fallback)" name="email" type="email" defaultValue={value(staff, "email")} />
                                 <FormInput label="Designation" name="designation" defaultValue={value(staff, "designation")} />
                                 <FormInput label="Monthly salary (₹)" name="salary" type="number" min="0" defaultValue={String(salary?.monthly_salary ?? 0)} />
                                 <FormInput label="Reset password (optional)" name="password" type="password" required={false} min="10" />
@@ -2878,7 +3692,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       {data.staff.filter((person) => isSuperadmin || value(person, "school_id") === profile.school_id).length ? (
                         <div className="overflow-x-auto rounded-xl border border-ink/10">
                           <table className="w-full min-w-[900px] text-left text-sm">
-                            <thead className="bg-[#f5f7f3] text-xs uppercase tracking-wide text-ink/55">
+                            <thead className="bg-[#fff7f8] text-xs uppercase tracking-wide text-ink/55">
                               <tr>
                                 <th className="px-4 py-3">Name</th>
                                 <th className="px-4 py-3">Role</th>
@@ -2905,7 +3719,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                                       <td className="px-4 py-3 text-ink/75">{value(person, "email") || "—"}</td>
                                       <td className="px-4 py-3 text-ink/75">{value(person, "designation") || "—"}</td>
                                       <td className="px-4 py-3">
-                                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${isActive ? "bg-[#eef3eb] text-[#426650]" : "bg-[#f3f3f3] text-[#626262]"}`}>
+                                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${isActive ? "bg-red-50 text-[#DC2626]" : "bg-[#f3f3f3] text-[#626262]"}`}>
                                           {isActive ? "Active" : "Inactive"}{approvalStatus && approvalStatus !== "approved" ? ` · ${approvalStatus}` : ""}
                                         </span>
                                       </td>
@@ -2928,12 +3742,12 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       {isSuperadmin && <FormSelect label="School" name="school_id" options={data.schools.map((school) => ({ value: value(school, "id"), label: value(school, "name") }))} />}
                       <FormSelect label="Class" name="class_name" options={SCHOOL_CLASS_OPTIONS.map((item) => ({ value: item, label: item }))} />
                       <FormSelect label="Section" name="section_name" options={SCHOOL_SECTION_OPTIONS.map((item) => ({ value: item, label: item }))} />
-                      <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Add section</button>
+                      <button disabled={busy} className="rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white hover:bg-red-700">Add section</button>
                     </form>
                     {groupedClassSections.length ? (
                       <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         {groupedClassSections.map((group) => (
-                          <div key={`${group.schoolId}:${group.className}`} className="rounded-xl border border-ink/10 bg-[#f7f8f4] p-4">
+                          <div key={`${group.schoolId}:${group.className}`} className="rounded-xl border border-ink/10 bg-[#ffffff] p-4">
                             <div className="mb-3 flex items-start justify-between gap-3">
                               <div>
                                 <h3 className="font-bold text-ink">{group.className}</h3>
@@ -2973,7 +3787,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     {data.subjects.length ? (
                       <div className="mt-5 space-y-2 text-sm">
                         {data.subjects.map((subject) => (
-                          <div key={value(subject, "id")} className="flex items-center justify-between gap-3 rounded-lg bg-[#f7f8f4] px-3 py-2">
+                          <div key={value(subject, "id")} className="flex items-center justify-between gap-3 rounded-lg bg-[#ffffff] px-3 py-2">
                             <span>{sectionName(value(subject, "class_section_id"))} · {value(subject, "name")}</span>
                             <button onClick={() => void deleteRow("subjects", value(subject, "id"))} aria-label={`Delete ${value(subject, "name")}`} className="text-red-700"><Trash2 size={15} /></button>
                           </div>
@@ -3013,12 +3827,12 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <FormInput label="Start time" name="starts_at" type="time" />
                       <FormInput label="End time" name="ends_at" type="time" />
                       <FormInput label="Room" name="room" required={false} />
-                      <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white sm:col-span-2">Add period</button>
+                      <button disabled={busy} className="rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white hover:bg-red-700 sm:col-span-2">Add period</button>
                     </form>
                     {selectedTimetableSection && timetablePeriods.length ? (
                       <div className="mt-5 overflow-x-auto rounded-xl border border-ink/10">
                         <table className="w-full min-w-[720px] border-collapse text-left text-xs" aria-label={`${sectionName(value(selectedTimetableSection, "id"))} weekly timetable`}>
-                          <thead className="bg-[#f5f7f3] text-ink/60">
+                          <thead className="bg-[#fff7f8] text-ink/60">
                             <tr><th className="px-3 py-3">Weekday</th>{timetablePeriods.map((period) => <th key={period} className="px-3 py-3">Period {period}</th>)}</tr>
                           </thead>
                           <tbody className="divide-y divide-ink/10">
@@ -3066,11 +3880,11 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <FormInput label="Fee description" name="description" placeholder="Monthly fee - July" />
                       <FormInput label="Amount (₹)" name="amount_due" type="number" min="0" />
                       <FormInput label="Due date" name="due_date" type="date" />
-                      <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Create invoice</button>
+                      <button disabled={busy} className="rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white hover:bg-red-700">Create invoice</button>
                     </form>
                     <h3 className="mt-6 font-bold text-ink">Outstanding balances</h3>
                     <div className="mt-3 max-h-52 space-y-2 overflow-auto text-sm">{visibleInvoices.filter((invoice) => ["pending", "partial"].includes(value(invoice, "status"))).map((invoice) => (
-                      <div key={value(invoice, "id")} className="flex justify-between gap-3 rounded-lg bg-[#f7f8f4] px-3 py-2">
+                      <div key={value(invoice, "id")} className="flex justify-between gap-3 rounded-lg bg-[#ffffff] px-3 py-2">
                         <span>{value(studentById.get(value(invoice, "student_id")) ?? {}, "full_name")} · {value(invoice, "description")}</span><strong>{money(outstandingBalance(invoice))}</strong>
                       </div>
                     ))}</div>
@@ -3090,10 +3904,10 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <FormInput label="Notification title" name="title" />
                       <label className="block text-sm font-semibold text-ink">Message<textarea required name="body" rows={3} className="mt-2 w-full rounded-xl border border-ink/15 px-3 py-2.5 text-sm" /></label>
                       <FormSelect label="Audience" name="audience" options={["all", "students", "teachers", "parents"].map((item) => ({ value: item, label: item }))} />
-                      <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Publish notification</button>
+                      <button disabled={busy} className="rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white hover:bg-red-700">Publish notification</button>
                     </form>
                     <div className="mt-5 space-y-2">{data.notifications.map((notice) => (
-                      <details key={value(notice, "id")} className="rounded-lg bg-[#f7f8f4] px-3 py-3 text-sm">
+                      <details key={value(notice, "id")} className="rounded-lg bg-[#ffffff] px-3 py-3 text-sm">
                         <summary className="flex cursor-pointer items-center justify-between gap-3">
                           <span><strong>{value(notice, "title")}</strong> · {value(notice, "audience")}</span>
                           <span className="text-xs font-bold text-leaf">Edit</span>
@@ -3136,7 +3950,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <FormInput label="Amount (₹)" name="amount" type="number" min="1" />
                       <FormSelect label="Paid from" name="method" options={["cash", "bank", "upi", "card"].map((item) => ({ value: item, label: item.toUpperCase() }))} />
                       <FormInput label="Date" name="expense_date" type="date" />
-                      <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Add expense</button>
+                      <button disabled={busy} className="rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white hover:bg-red-700">Add expense</button>
                     </form>
                     <div className="mt-5 max-h-48 space-y-2 overflow-auto text-sm">{data.expenses.map((expense) => (
                       <div key={value(expense, "id")} className="flex justify-between gap-3 border-t border-ink/10 pt-2">
@@ -3151,7 +3965,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     <FormSelect label="Document type" name="document_type" options={["admit_card", "marksheet", "other"].map((item) => ({ value: item, label: item.replace("_", " ") }))} />
                     <FormInput label="Document title" name="title" />
                     <label className="block text-sm font-semibold text-ink">PDF<input name="file" type="file" accept="application/pdf" required className="mt-2 w-full text-sm" /></label>
-                    <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white">Upload PDF</button>
+                    <button disabled={busy} className="rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white hover:bg-red-700">Upload PDF</button>
                   </form>
                 </Panel>}
                   </>
@@ -3159,10 +3973,40 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               </>
             )}
 
+            {isSchoolManager && adminSectionVisible("students", "students") && (
+              <Panel title="Withdrawal requests" description="Approving a request marks the student inactive and blocks student sign-in.">
+                {data.withdrawalRequests.length ? (
+                  <div className="space-y-3">
+                    {[...data.withdrawalRequests]
+                      .sort((left, right) => Number(value(right, "status") === "pending") - Number(value(left, "status") === "pending"))
+                      .map((request) => {
+                        const student = studentById.get(value(request, "student_id"));
+                        const isPending = value(request, "status") === "pending";
+                        return (
+                          <div key={value(request, "id")} className="flex flex-wrap items-start justify-between gap-3 rounded-xl bg-[#ffffff] p-3">
+                            <div>
+                              <p className="font-semibold text-ink">{value(student ?? {}, "full_name") || "Student"} · {value(student ?? {}, "student_code")}</p>
+                              <p className="mt-1 text-xs text-ink/55">{sectionName(value(student ?? {}, "class_section_id"))} · Requested {textDate(value(request, "created_at"))} · {value(request, "status")}</p>
+                              <p className="mt-2 whitespace-pre-wrap text-sm text-ink/75">{value(request, "reason")}</p>
+                            </div>
+                            {isPending && (
+                              <div className="flex gap-2">
+                                <button type="button" onClick={() => void decideWithdrawalRequest(request, "approved")} disabled={busy} className="rounded-full bg-leaf px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Approve withdrawal</button>
+                                <button type="button" onClick={() => void decideWithdrawalRequest(request, "declined")} disabled={busy} className="rounded-full border border-red-200 px-3 py-2 text-xs font-bold text-red-800 disabled:opacity-50">Decline</button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                ) : <Empty>No withdrawal requests have been submitted.</Empty>}
+              </Panel>
+            )}
+
             {isSchoolAdmin && schoolAdminSection === "students" ? (
-              <div className="overflow-x-auto rounded-2xl border border-[#e1e8e2] bg-white shadow-sm">
+              <div className="overflow-x-auto rounded-2xl border border-[#f1dfe2] bg-white shadow-sm">
                 <table className="w-full min-w-[2200px] border-collapse text-left text-xs">
-                  <thead className="bg-[#f5f7f3] text-[#607166]">
+                  <thead className="bg-[#fff7f8] text-[#6b7280]">
                     <tr>
                       {schoolAdminStudentColumns.map(({ id, label }) => (
                         <th key={id} className="px-3 py-3 align-top">
@@ -3173,7 +4017,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               aria-label={`Filter by ${label}`}
                               aria-expanded={Boolean(openStudentColumnFilters[id])}
                               onClick={() => setOpenStudentColumnFilters((filters) => ({ ...filters, [id]: !filters[id] }))}
-                              className={`rounded-md p-1 transition ${openStudentColumnFilters[id] || studentColumnFilters[id] ? "bg-red-50 text-red-700" : "text-[#748178] hover:bg-white hover:text-[#35463a]"}`}
+                              className={`rounded-md p-1 transition ${openStudentColumnFilters[id] || studentColumnFilters[id] ? "bg-red-50 text-red-700" : "text-[#6b7280] hover:bg-white hover:text-[#4b5563]"}`}
                             >
                               <Filter size={14} aria-hidden="true" />
                             </button>
@@ -3185,18 +4029,19 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               value={studentColumnFilters[id] ?? ""}
                               onChange={(event) => setStudentColumnFilters((filters) => ({ ...filters, [id]: event.target.value }))}
                               placeholder="Filter"
-                              className="mt-2 w-32 rounded-md border border-[#dce4dd] bg-white px-2 py-1.5 text-xs font-normal normal-case tracking-normal text-[#35463a] outline-none focus:border-[#287252]"
+                              className="mt-2 w-32 rounded-md border border-ink/15 bg-white px-2 py-1.5 text-xs font-normal normal-case tracking-normal text-ink outline-none focus:border-[#DC2626]"
                             />
                           )}
                         </th>
                       ))}
+                      <th className="px-3 py-3 align-top font-bold uppercase tracking-wide">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#edf0ed]">
+                  <tbody className="divide-y divide-[#f6ecee]">
                     {filteredApprovedStudents.map((student) => {
                       const admission = studentAdmission(student);
                       return (
-                        <tr key={value(student, "id")} className="align-top text-[#35463a]">
+                        <tr key={value(student, "id")} className="align-top text-[#4b5563]">
                           {schoolAdminStudentColumns.map(({ id, getValue }) => {
                             const fieldValue = getValue(student, admission);
                             return (
@@ -3205,26 +4050,99 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               </td>
                             );
                           })}
+                          <td className="min-w-[340px] px-3 py-3">
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => downloadStudentRecord(student)}
+                                aria-label={`Download ${value(student, "full_name")} student record`}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#f1dfe2] px-3 py-2 text-xs font-bold text-[#4b5563]"
+                              >
+                                <Download size={14} aria-hidden="true" /> Download
+                              </button>
+                              <details>
+                                <summary className="cursor-pointer list-none rounded-lg border border-[#f1dfe2] px-3 py-2 text-xs font-bold text-[#4b5563]">Edit student</summary>
+                                <form onSubmit={(event) => {
+                                  const form = new FormData(event.currentTarget);
+                                  event.preventDefault();
+                                  void apiAction("/api/management/students", "PATCH", {
+                                    studentId: value(student, "id"),
+                                    fullName: form.get("full_name"),
+                                    phone: form.get("phone"),
+                                    guardianName: form.get("guardian_name"),
+                                    guardianPhone: form.get("guardian_phone"),
+                                    dateOfBirth: form.get("date_of_birth"),
+                                    classSectionId: form.get("class_section_id"),
+                                    rollNumber: form.get("roll_number"),
+                                    fatherName: form.get("father_name"),
+                                    motherName: form.get("mother_name"),
+                                    gender: form.get("gender"),
+                                    casteCategory: form.get("caste_category"),
+                                    email: form.get("email"),
+                                    address: form.get("address"),
+                                    pinCode: form.get("pin_code"),
+                                    transportRequired: form.get("transport_required") === "true",
+                                    hostelRequired: form.get("hostel_required") === "true",
+                                  });
+                                }} className="mt-3 grid min-w-[min(42rem,80vw)] gap-3 rounded-xl border border-ink/10 bg-white p-3 shadow-card sm:grid-cols-2">
+                                  <FormInput label="Student name" name="full_name" defaultValue={value(student, "full_name")} />
+                                  <FormInput label="Phone number" name="phone" type="tel" defaultValue={value(student, "phone")} />
+                                  <FormInput label="Father name" name="father_name" required={false} defaultValue={value(admission, "father_name")} />
+                                  <FormInput label="Guardian name" name="guardian_name" defaultValue={value(student, "guardian_name")} />
+                                  <FormInput label="Guardian phone" name="guardian_phone" type="tel" defaultValue={value(student, "guardian_phone")} />
+                                  <FormInput label="Date of birth" name="date_of_birth" type="date" defaultValue={value(student, "date_of_birth") || value(admission, "date_of_birth")} />
+                                  <FormInput label="Mother name" name="mother_name" required={false} defaultValue={value(admission, "mother_name")} />
+                                  <FormInput label="Gender" name="gender" required={false} defaultValue={value(admission, "gender")} />
+                                  <FormInput label="Caste category" name="caste_category" required={false} defaultValue={value(admission, "caste_category")} />
+                                  <FormInput label="Email" name="email" type="email" required={false} defaultValue={value(admission, "email")} />
+                                  <FormInput label="PIN code" name="pin_code" required={false} defaultValue={value(admission, "pin_code")} />
+                                  <FormSelect
+                                    label="Class / section"
+                                    name="class_section_id"
+                                    defaultValue={value(student, "class_section_id")}
+                                    options={data.sections
+                                      .filter((section) => value(section, "school_id") === value(student, "school_id"))
+                                      .map((section) => ({ value: value(section, "id"), label: sectionName(value(section, "id")) }))}
+                                  />
+                                  <FormInput label="Roll number" name="roll_number" defaultValue={value(student, "roll_number")} />
+                                  <FormInput label="Address" name="address" required={false} defaultValue={value(admission, "address")} />
+                                  <FormSelect
+                                    label="Transport required"
+                                    name="transport_required"
+                                    defaultValue={value(admission, "transport_required") || "false"}
+                                    options={[{ value: "true", label: "Yes" }, { value: "false", label: "No" }]}
+                                  />
+                                  <FormSelect
+                                    label="Hostel required"
+                                    name="hostel_required"
+                                    defaultValue={value(admission, "hostel_required") || "false"}
+                                    options={[{ value: "true", label: "Yes" }, { value: "false", label: "No" }]}
+                                  />
+                                  <button disabled={busy} className="rounded-full bg-leaf px-4 py-2.5 text-sm font-bold text-white sm:col-span-2">Save student changes</button>
+                                </form>
+                              </details>
+                            </div>
+                          </td>
                         </tr>
                       );
                     })}
                     {!filteredApprovedStudents.length && (
                       <tr>
-                        <td colSpan={schoolAdminStudentColumns.length} className="px-4 py-10 text-center text-sm text-[#748178]">
+                        <td colSpan={schoolAdminStudentColumns.length + 1} className="px-4 py-10 text-center text-sm text-[#6b7280]">
                           {approvedStudents.length ? "No students match these filters." : "No approved students found for this school."}
                         </td>
                       </tr>
                     )}
                   </tbody>
                 </table>
-                <p className="border-t border-[#edf0ed] px-4 py-3 text-xs text-[#748178]">
+                <p className="border-t border-[#f6ecee] px-4 py-3 text-xs text-[#6b7280]">
                   Showing {filteredApprovedStudents.length} active student{filteredApprovedStudents.length === 1 ? "" : "s"}. Aadhaar is masked; only its last four digits are displayed.
                 </p>
               </div>
             ) : isSuperadmin && superadminSection === "students" && (
               <div className="overflow-x-auto rounded-2xl border border-ink/10 bg-white shadow-sm">
                 <table className="w-full min-w-[2400px] text-left text-sm">
-                  <thead className="bg-[#f5f7f3] text-xs uppercase tracking-wide text-ink/55">
+                  <thead className="bg-[#fff7f8] text-xs uppercase tracking-wide text-ink/55">
                     <tr>
                       {superadminStudentColumns.map(({ id, label }) => (
                         <th key={id} className="px-3 py-3 align-top">
@@ -3235,7 +4153,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               aria-label={`Filter by ${label}`}
                               aria-expanded={Boolean(openStudentColumnFilters[id])}
                               onClick={() => setOpenStudentColumnFilters((filters) => ({ ...filters, [id]: !filters[id] }))}
-                              className={`rounded-md p-1 transition ${openStudentColumnFilters[id] || studentColumnFilters[id] ? "bg-[#e6eee8] text-[#287252]" : "text-[#748178] hover:bg-white hover:text-[#35463a]"}`}
+                              className={`rounded-md p-1 transition ${openStudentColumnFilters[id] || studentColumnFilters[id] ? "bg-red-50 text-[#DC2626]" : "text-[#6b7280] hover:bg-white hover:text-[#4b5563]"}`}
                             >
                               <Filter size={14} aria-hidden="true" />
                             </button>
@@ -3247,7 +4165,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               value={studentColumnFilters[id] ?? ""}
                               onChange={(event) => setStudentColumnFilters((filters) => ({ ...filters, [id]: event.target.value }))}
                               placeholder="Filter"
-                              className="mt-2 w-32 rounded-md border border-[#dce4dd] bg-white px-2 py-1.5 text-xs font-normal normal-case tracking-normal text-[#35463a] outline-none focus:border-[#287252]"
+                              className="mt-2 w-32 rounded-md border border-ink/15 bg-white px-2 py-1.5 text-xs font-normal normal-case tracking-normal text-ink outline-none focus:border-[#DC2626]"
                             />
                           )}
                         </th>
@@ -3269,7 +4187,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               type="button"
                               onClick={() => downloadStudentRecord(student)}
                               aria-label={`Download ${value(student, "full_name")} student record`}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 px-3 py-2 text-xs font-bold text-ink hover:bg-[#f5f7f3]"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 px-3 py-2 text-xs font-bold text-ink hover:bg-[#fff7f8]"
                             >
                               <Download size={14} aria-hidden="true" /> Download
                             </button>
@@ -3312,10 +4230,10 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       <FormInput label="Initial password" name="password" type="password" min="10" />
                       <FormSelect label="School (school admins)" name="school_id" required={false} options={data.schools.map((school) => ({ value: value(school, "id"), label: value(school, "name") }))} />
                       <FormSelect label="Wing (wing / commerce admins)" name="wing_id" required={false} options={data.wings.map((wing) => ({ value: value(wing, "id"), label: value(wing, "name") }))} />
-                      <button disabled={busy} className="rounded-full bg-ink px-4 py-3 text-sm font-bold text-white sm:col-span-2">Create administrator</button>
+                      <button disabled={busy} className="rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white hover:bg-red-700 sm:col-span-2">Create administrator</button>
                     </form>
                     <div className="mt-5 space-y-2">                    {admins.map((admin) => (
-                      <div key={value(admin, "id")} className="rounded-lg bg-[#f7f8f4] px-3 py-3 text-sm">
+                      <div key={value(admin, "id")} className="rounded-lg bg-[#ffffff] px-3 py-3 text-sm">
                         <div className="flex items-center justify-between gap-3">
                           <span>{value(admin, "role").replace("_", " ")} · {schoolsById.get(value(admin, "school_id")) ?? value(data.wings.find((wing) => value(wing, "id") === value(admin, "wing_id")) ?? {}, "name") ?? "PACB"} · {value(admin, "active") === "true" ? "Active" : "Inactive"}</span>
                           <button onClick={() => void apiAction(`/api/management/admins?userId=${encodeURIComponent(value(admin, "id"))}`, "DELETE")} className="text-xs font-bold text-red-700">Deactivate</button>
@@ -3376,7 +4294,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       {feeSetupTarget === "all-schools"
                         ? "Entered amounts are applied to all active schools. Leave a box blank to keep that fee unchanged."
                         : `Set fees for ${value(allData.schools.find((school) => `school:${value(school, "id")}` === feeSetupTarget) ?? {}, "name")}. Leave a box blank to keep that fee unchanged.`}
-                      {" "}For Classes XI and XII, enter an admission fee and all three installments for each stream.
+                      {" "}For Classes XI and XII, enter an admission fee, a separate yearly fee, and all three installments for each stream.
                     </p>
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[760px] text-left text-sm">
@@ -3415,13 +4333,14 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       </table>
                     </div>
                     <h3 className="mt-8 font-bold text-ink">Classes XI and XII</h3>
-                    <p className="mb-3 mt-1 text-sm text-ink/60">The yearly fee is saved as the total of the three installment amounts.</p>
+                    <p className="mb-3 mt-1 text-sm text-ink/60">Enter the yearly fee separately from all three installments. Leave all four blank to keep that class fee unchanged.</p>
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[760px] text-left text-sm">
+                      <table className="w-full min-w-[920px] text-left text-sm">
                         <thead>
                           <tr className="border-b border-ink/10 text-xs uppercase text-ink/55">
                             <th className="px-3 py-3">Class / stream</th>
                             <th className="px-3 py-3">Admission fee</th>
+                            <th className="px-3 py-3">Yearly fee (separate)</th>
                             {SENIOR_INSTALLMENT_COLUMNS.map((column) => <th key={column.value} className="px-3 py-3">{column.label}</th>)}
                           </tr>
                         </thead>
@@ -3439,6 +4358,20 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                                   onChange={(event) => setSharedSeniorSchoolFees((current) => ({
                                     ...current,
                                     [className]: { ...current[className], admission: event.target.value },
+                                  }))}
+                                  className="w-32 rounded-xl border border-ink/15 px-3 py-2 text-sm outline-none focus:border-leaf"
+                                />
+                              </td>
+                              <td className="px-3 py-2">
+                                <input
+                                  aria-label={`${schoolFeeClassLabel(className)} separate yearly fee`}
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={sharedSeniorSchoolFees[className]?.yearly ?? ""}
+                                  onChange={(event) => setSharedSeniorSchoolFees((current) => ({
+                                    ...current,
+                                    [className]: { ...current[className], yearly: event.target.value },
                                   }))}
                                   className="w-32 rounded-xl border border-ink/15 px-3 py-2 text-sm outline-none focus:border-leaf"
                                 />
@@ -3471,7 +4404,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       type="button"
                       disabled={busy}
                       onClick={() => void saveSharedSchoolFees()}
-                      className="mt-5 rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                      className="mt-5 rounded-full bg-leaf px-5 py-3 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
                     >
                       {feeSetupTarget === "all-schools" ? "Save fees for all schools" : "Save fees for this school"}
                     </button>
@@ -3523,7 +4456,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           type="button"
                           disabled={busy}
                           onClick={() => void saveSangeetFees()}
-                          className="mt-5 rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                          className="mt-5 rounded-full bg-leaf px-5 py-3 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
                         >
                           Save Sangeet Kala Academy fees
                         </button>
@@ -3571,7 +4504,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           type="button"
                           disabled={busy}
                           onClick={() => void saveComputerEducationFees()}
-                          className="mt-5 rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                          className="mt-5 rounded-full bg-leaf px-5 py-3 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
                         >
                           Save Computer Education Center fees
                         </button>
@@ -3619,7 +4552,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           type="button"
                           disabled={busy}
                           onClick={() => void saveChitrakalaFees()}
-                          className="mt-5 rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                          className="mt-5 rounded-full bg-leaf px-5 py-3 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
                         >
                           Save Bokakhat Chitrakala Bidyalay fees
                         </button>
@@ -3662,13 +4595,13 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                           type="button"
                           disabled={busy}
                           onClick={() => void saveKabyaKanonFees()}
-                          className="mt-5 rounded-full bg-ink px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                          className="mt-5 rounded-full bg-leaf px-5 py-3 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
                         >
                           Save Prayas Kabya Kanon fees
                         </button>
                       </>
                     ) : (
-                      <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink/70">
+                      <p className="rounded-xl bg-[#ffffff] p-4 text-sm text-ink/70">
                         The fee structure for {value(programWings.find((wing) => `wing:${value(wing, "id")}` === feeSetupTarget) ?? {}, "name")} will be added after its classes, categories, and fee columns are provided.
                       </p>
                     )}
@@ -3703,7 +4636,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     </div>
                     <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       {commerceAnalytics.map((portal) => (
-                        <article key={portal.id} className="rounded-2xl border border-ink/10 bg-[#f7f8f4] p-4">
+                        <article key={portal.id} className="rounded-2xl border border-ink/10 bg-[#ffffff] p-4">
                           <h3 className="font-bold text-ink">{portal.name}</h3>
                           <dl className="mt-4 grid grid-cols-2 gap-3">
                             <div>
@@ -3728,6 +4661,12 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                       {!commerceAnalytics.length && <Empty>No active e-commerce portals are configured.</Empty>}
                     </div>
                   </Panel>
+                )}
+                {profile.role === "wing_admin" && profile.wing_id === "bokakhat-chitrakala-bidyalay" && (
+                  <>
+                    <ChitrakalaAdmissionReview />
+                    <ChitrakalaArtworkAdmin />
+                  </>
                 )}
                 <Panel title={isSuperadmin ? "Recent e-commerce orders" : "Wing programs and commerce overview"}>
                   {!isSuperadmin && (
@@ -3778,7 +4717,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                               <form
                                 key={value(enrollment, "id")}
                                 onSubmit={(event) => void submitUpdate(event, "wing_enrollments", value(enrollment, "id"), () => ({ status: nextStatus }))}
-                                className="flex items-center justify-between gap-3 rounded-lg bg-[#f7f8f4] px-3 py-2"
+                                className="flex items-center justify-between gap-3 rounded-lg bg-[#ffffff] px-3 py-2"
                               >
                                 <span>
                                   {value(student ?? {}, "full_name") || value(enrollment, "student_id")}
@@ -3811,7 +4750,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             {profile.role === "customer" && (
               <Panel title="My orders" description="Orders linked to your customer account.">
                 {data.orders.length ? <div className="space-y-3">{data.orders.map((order) => (
-                  <div key={value(order, "id")} className="flex items-center justify-between gap-3 rounded-xl bg-[#f7f8f4] p-4 text-sm">
+                  <div key={value(order, "id")} className="flex items-center justify-between gap-3 rounded-xl bg-[#ffffff] p-4 text-sm">
                     <div><p className="font-bold text-ink">{value(order, "order_number")}</p><p className="mt-1 text-ink/55">{value(order, "order_status")} · {value(order, "payment_status")}</p></div>
                     <strong>{money(order.total_amount)}</strong>
                   </div>
@@ -3840,7 +4779,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                 <Panel title="Wings analytics" description="Enrollment, fee setup, paid-order collections, and recorded expenses by program wing.">
                   <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     {wingAnalytics.map((wing) => (
-                      <article key={wing.id} className="rounded-2xl border border-ink/10 bg-[#f7f8f4] p-4">
+                      <article key={wing.id} className="rounded-2xl border border-ink/10 bg-[#ffffff] p-4">
                         <h3 className="font-bold text-ink">{wing.name}</h3>
                         <dl className="mt-4 grid grid-cols-2 gap-3">
                           <div>

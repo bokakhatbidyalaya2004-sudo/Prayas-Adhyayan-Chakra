@@ -5,16 +5,16 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        ink: "#17382f",
-        leaf: "#287252",
-        cream: "#f7f5ee",
-        saffron: "#e5a331",
+        ink: "rgb(var(--color-ink) / <alpha-value>)",
+        leaf: "rgb(var(--color-leaf) / <alpha-value>)",
+        cream: "rgb(var(--color-cream) / <alpha-value>)",
+        saffron: "rgb(var(--color-saffron) / <alpha-value>)",
       },
       fontFamily: {
-        sans: ["Arial", "Helvetica", "sans-serif"],
+        sans: ["var(--font-cantarell)", "sans-serif"],
       },
       boxShadow: {
-        card: "0 16px 50px rgba(27, 54, 43, .08)",
+        card: "0 16px 50px rgba(31, 41, 55, .08)",
       },
     },
   },

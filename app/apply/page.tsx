@@ -112,12 +112,19 @@ export default function ApplyPage() {
       setMessage("Applications are unavailable until Supabase is configured.");
       return;
     }
+    const preferredSchoolId = new URLSearchParams(window.location.search).get("school_id");
     let active = true;
     void supabase.from("schools").select("id, name").eq("active", true).order("name")
       .then(({ data, error }) => {
         if (!active) return;
         if (error) setMessage(error.message);
-        else setSchools((data ?? []) as School[]);
+        else {
+          const availableSchools = (data ?? []) as School[];
+          setSchools(availableSchools);
+          if (preferredSchoolId && availableSchools.some((school) => school.id === preferredSchoolId)) {
+            setSchoolId(preferredSchoolId);
+          }
+        }
       });
     return () => { active = false; };
   }, [supabase]);
@@ -359,7 +366,7 @@ export default function ApplyPage() {
   const submitted = Boolean(applicationId);
 
   return (
-    <main className="min-h-screen bg-[#f1f3eb] px-5 py-8 sm:py-12">
+    <main className="min-h-screen bg-[#ffffff] px-5 py-8 sm:py-12">
       <div className="mx-auto max-w-3xl">
         <Link href="/#schools" className="inline-flex items-center gap-2 text-sm font-bold text-leaf hover:underline">
           <ArrowLeft size={16} aria-hidden="true" /> Back to schools
@@ -371,7 +378,7 @@ export default function ApplyPage() {
             Complete the applicant details and upload the required documents. The school will review the application before creating a student account.
           </p>
           {submitted ? (
-            <div role="status" className="mt-7 rounded-2xl bg-[#eef3eb] p-5 leading-7 text-ink">
+            <div role="status" className="mt-7 rounded-2xl bg-[#fff5f6] p-5 leading-7 text-ink">
               <p>{message}</p>
               <p className="mt-2 text-sm">Application reference: <strong>{applicationId}</strong></p>
             </div>
@@ -411,11 +418,11 @@ export default function ApplyPage() {
               <TextField label="Father/guardian annual income (₹)" name="father_guardian_income" type="number" min={0} max={1000000000} />
               <TextField label="Mother/guardian annual income (₹)" name="mother_guardian_income" type="number" min={0} max={1000000000} />
               <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
-                <label className="flex items-start gap-3 rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink">
+                <label className="flex items-start gap-3 rounded-xl bg-[#ffffff] p-4 text-sm text-ink">
                   <input name="transport_required" type="checkbox" className="mt-1 accent-leaf" />
                   <span>Do you need transport facility?</span>
                 </label>
-                <label className="flex items-start gap-3 rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink">
+                <label className="flex items-start gap-3 rounded-xl bg-[#ffffff] p-4 text-sm text-ink">
                   <input name="hostel_required" type="checkbox" className="mt-1 accent-leaf" />
                   <span>Do you need hostel facility?</span>
                 </label>
@@ -476,14 +483,14 @@ export default function ApplyPage() {
                     <>
                       <SelectField label="Choose one language" name="science_language" options={["MIL", "Alternate English"]} value={scienceLanguage} onChange={setScienceLanguage} />
                       <SelectField label="Choose one optional subject" name="science_optional" options={["Biology", "Computer Science"]} value={scienceOptional} onChange={setScienceOptional} />
-                      <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink sm:col-span-2">
+                      <p className="rounded-xl bg-[#ffffff] p-4 text-sm text-ink sm:col-span-2">
                         Physics, Chemistry, and Mathematics are compulsory.
                       </p>
                     </>
                   )}
                   {stream === "COMMERCE" && (
                     <>
-                      <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink sm:col-span-2">
+                      <p className="rounded-xl bg-[#ffffff] p-4 text-sm text-ink sm:col-span-2">
                         Accountancy and Business Studies are compulsory. Choose exactly two optional subjects ({selectedCommerce.length}/2).
                       </p>
                       <fieldset className="rounded-2xl border border-ink/10 p-4 sm:col-span-2">
@@ -530,7 +537,7 @@ export default function ApplyPage() {
 
               <SectionTitle>Admission fee and payment</SectionTitle>
               {!selectedClass || !schoolId ? (
-                <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink sm:col-span-2">
+                <p className="rounded-xl bg-[#ffffff] p-4 text-sm text-ink sm:col-span-2">
                   Select a school and admission class to see the fee amount and payment options.
                 </p>
               ) : feeLoading ? (
@@ -539,7 +546,7 @@ export default function ApplyPage() {
                     <p role="alert" className="text-sm text-red-800 sm:col-span-2">{feeError}</p>
                   ) : fee && fee.amount > 0 ? (
                     <>
-                      <div className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink sm:col-span-2">
+                      <div className="rounded-xl bg-[#ffffff] p-4 text-sm text-ink sm:col-span-2">
                         <p className="font-bold">{fee.name}: ₹{new Intl.NumberFormat("en-IN").format(fee.amount)}</p>
                         <p className="mt-1 text-xs text-ink/60">Academic year {fee.academicYear}. Payments are manually reviewed by the school.</p>
                       </div>
@@ -563,17 +570,17 @@ export default function ApplyPage() {
                         </p>
                       )}
                       {paymentMethod === "cash" && (
-                        <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink">
-                          Pay the fee at the school office. You can submit this application now; the payment will remain pending until confirmed by the school.
+                        <p className="rounded-xl bg-[#ffffff] p-4 text-sm text-ink">
+                          Pay the fee at the school office. You can submit this application now; the school must confirm the payment before the application can be approved and the admission confirmed.
                         </p>
                       )}
                     </>
                   ) : fee ? (
-                    <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink sm:col-span-2">No admission fee is due for this class.</p>
+                    <p className="rounded-xl bg-[#ffffff] p-4 text-sm text-ink sm:col-span-2">No admission fee is due for this class.</p>
                   ) : !feeSelectionReady ? (
-                    <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink sm:col-span-2">Select a Class XI stream to check its admission fee.</p>
+                    <p className="rounded-xl bg-[#ffffff] p-4 text-sm text-ink sm:col-span-2">Select a Class XI stream to check its admission fee.</p>
                   ) : (
-                    <p className="rounded-xl bg-[#f7f8f4] p-4 text-sm text-ink sm:col-span-2">
+                    <p className="rounded-xl bg-[#ffffff] p-4 text-sm text-ink sm:col-span-2">
                       Admission fee: Not configured for this class. You can still submit your application; contact the school office for fee details.
                     </p>
                   )}
@@ -589,7 +596,7 @@ export default function ApplyPage() {
               {message && <p role="alert" className="text-sm text-red-800 sm:col-span-2">{message}</p>}
               <button
                 disabled={busy || !schools.length || feeLoading || Boolean(feeError) || Boolean(fee && fee.amount > 0 && paymentMethod !== "cash")}
-                className="rounded-full bg-ink px-6 py-3.5 text-sm font-bold text-white hover:bg-leaf disabled:opacity-50 sm:col-span-2"
+                className="rounded-full bg-leaf px-6 py-3.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50 sm:col-span-2"
               >
                 {busy ? "Submitting…" : paymentMethod === "razorpay" ? "Razorpay coming soon" : "Submit application"}
               </button>

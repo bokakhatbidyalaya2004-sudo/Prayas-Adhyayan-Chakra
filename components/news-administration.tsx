@@ -224,7 +224,7 @@ export default function NewsAdministration({ embedded = false }: { embedded?: bo
   }
 
   return (
-    <div className={embedded ? "w-full" : "min-h-screen bg-[#f1f3eb] px-5 py-8 sm:py-12"}>
+    <div className={embedded ? "w-full" : "min-h-screen bg-[#ffffff] px-5 py-8 sm:py-12"}>
       <div className={embedded ? "w-full" : "mx-auto max-w-3xl"}>
         {!embedded && <Link href="/" className="inline-flex items-center gap-2 text-sm font-bold text-leaf hover:underline">
           <ArrowLeft size={16} aria-hidden="true" /> Back to website
@@ -273,7 +273,7 @@ export default function NewsAdministration({ embedded = false }: { embedded?: bo
                   className="mt-2 w-full rounded-xl border border-ink/15 px-4 py-3 outline-none focus:border-leaf"
                 />
               </label>
-              <button disabled={busy} className="rounded-full bg-ink px-6 py-3 font-bold text-white hover:bg-leaf disabled:opacity-50">
+              <button disabled={busy} className="rounded-full bg-leaf px-6 py-3 font-bold text-white hover:bg-red-700 disabled:opacity-50">
                 {busy ? "Signing in…" : "Sign in"}
               </button>
             </form>
@@ -285,7 +285,7 @@ export default function NewsAdministration({ embedded = false }: { embedded?: bo
             </div>
           ) : (
             <>
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#eef3eb] px-4 py-3">
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#fff5f6] px-4 py-3">
                 <p className="text-sm text-ink/70">
                   Signed in as <strong className="text-ink">{user.email}</strong>
                   <span className="ml-2 rounded-full bg-white px-2.5 py-1 text-xs font-bold uppercase text-leaf">{profile.role.replace("_", " ")}</span>
@@ -295,7 +295,7 @@ export default function NewsAdministration({ embedded = false }: { embedded?: bo
                 </button>}
               </div>
               {editing && (
-                <form onSubmit={saveEdit} className="mt-8 space-y-4 rounded-2xl border border-leaf/20 bg-[#f7f8f4] p-5">
+                <form onSubmit={saveEdit} className="mt-8 space-y-4 rounded-2xl border border-leaf/20 bg-[#ffffff] p-5">
                   <div className="flex items-center justify-between gap-3">
                     <h2 className="text-xl font-bold text-ink">Edit news</h2>
                     <button type="button" onClick={() => setEditing(null)} className="text-sm font-bold text-ink/60">Cancel</button>
@@ -329,7 +329,7 @@ export default function NewsAdministration({ embedded = false }: { embedded?: bo
                     <input type="checkbox" name="published" defaultChecked={editing.published} />
                     Published on public site
                   </label>
-                  <button disabled={busy} className="rounded-full bg-ink px-6 py-3 font-bold text-white disabled:opacity-50">Save changes</button>
+                  <button disabled={busy} className="rounded-full bg-leaf px-6 py-3 font-bold text-white hover:bg-red-700 disabled:opacity-50">Save changes</button>
                 </form>
               )}
               <form onSubmit={publishNews} className="mt-8 space-y-4">
@@ -368,7 +368,7 @@ export default function NewsAdministration({ embedded = false }: { embedded?: bo
                   Related link (optional)
                   <input name="link_url" type="url" placeholder="https://…" className="mt-2 w-full rounded-xl border border-ink/15 px-4 py-3 outline-none focus:border-leaf" />
                 </label>
-                <button disabled={busy} className="rounded-full bg-ink px-6 py-3 font-bold text-white hover:bg-leaf disabled:opacity-50">
+                <button disabled={busy} className="rounded-full bg-leaf px-6 py-3 font-bold text-white hover:bg-red-700 disabled:opacity-50">
                   {busy ? "Publishing…" : "Publish news"}
                 </button>
               </form>
@@ -376,7 +376,7 @@ export default function NewsAdministration({ embedded = false }: { embedded?: bo
                 <h2 className="text-xl font-bold text-ink">Manage published news</h2>
                 {news.length ? (
                   <div className="mt-4 space-y-3">{news.map((item) => (
-                    <article key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7f8f4] p-4">
+                    <article key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#ffffff] p-4">
                       <div>
                         <p className="font-bold text-ink">{item.title}</p>
                         <p className="mt-1 text-xs text-ink/55">{item.category} · {item.published ? "Published" : "Draft"}</p>
@@ -392,7 +392,7 @@ export default function NewsAdministration({ embedded = false }: { embedded?: bo
             </>
           )}
           {message && (
-            <p role="status" className="mt-5 rounded-xl bg-[#eef3eb] px-4 py-3 text-sm text-ink">{message}</p>
+            <p role="status" className="mt-5 rounded-xl bg-[#fff5f6] px-4 py-3 text-sm text-ink">{message}</p>
           )}
         </div>
       </div>

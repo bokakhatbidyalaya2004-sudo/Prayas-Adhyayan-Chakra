@@ -93,6 +93,26 @@ create table if not exists public.students (
   unique (school_id, class_section_id, roll_number)
 );
 
+create table if not exists public.student_withdrawal_requests (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students(id),
+  school_id text not null references public.schools(id),
+  reason text not null check (length(trim(reason)) between 1 and 2000),
+  status text not null default 'pending' check (status in ('pending', 'approved', 'declined')),
+  reviewed_by uuid references auth.users(id),
+  reviewed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create unique index if not exists student_withdrawal_requests_one_pending_per_student
+  on public.student_withdrawal_requests (student_id)
+  where status = 'pending';
+
+alter table public.student_withdrawal_requests enable row level security;
+grant select, insert on public.student_withdrawal_requests to authenticated;
+revoke update, delete on public.student_withdrawal_requests from anon, authenticated;
+grant all on public.student_withdrawal_requests to service_role;
+
 alter table public.profiles
   drop constraint if exists profiles_student_id_fkey,
   add constraint profiles_student_id_fkey foreign key (student_id) references public.students(id) on delete set null;
@@ -148,6 +168,7 @@ begin
   return new;
 end
 $$;
+drop trigger if exists validate_subject_school_before_write on public.subjects;
 create trigger validate_subject_school_before_write
   before insert or update on public.subjects
   for each row execute function public.validate_subject_school();
@@ -194,6 +215,7 @@ begin
   return new;
 end
 $$;
+drop trigger if exists validate_timetable_scope_before_write on public.timetable_slots;
 create trigger validate_timetable_scope_before_write
   before insert or update on public.timetable_slots
   for each row execute function public.validate_timetable_scope();
@@ -228,6 +250,9 @@ create table if not exists public.fee_structures (
   )
 );
 
+alter table public.fee_structures
+  add column if not exists annual_fee_amount numeric(12,2) check (annual_fee_amount >= 0);
+
 create table if not exists public.fee_breakdowns (
   id uuid primary key default gen_random_uuid(),
   fee_structure_id uuid not null references public.fee_structures(id) on delete cascade,
@@ -244,6 +269,7 @@ create table if not exists public.student_invoices (
   fee_structure_id uuid references public.fee_structures(id),
   description text not null,
   amount_due numeric(12,2) not null check (amount_due >= 0),
+  late_fee_amount numeric(12,2) not null default 0 check (late_fee_amount >= 0),
   due_date date not null,
   status text not null default 'pending' check (status in ('pending', 'partial', 'paid', 'waived')),
   created_by uuid references auth.users(id),
@@ -251,10 +277,28 @@ create table if not exists public.student_invoices (
 );
 
 alter table public.student_invoices
+  add column if not exists late_fee_amount numeric(12,2) not null default 0;
+alter table public.student_invoices
+  drop constraint if exists student_invoices_late_fee_amount_check,
+  add constraint student_invoices_late_fee_amount_check check (late_fee_amount >= 0);
+
+alter table public.student_invoices
   add column if not exists fee_type text not null default 'other';
 alter table public.student_invoices
   drop constraint if exists student_invoices_fee_type_check,
   add constraint student_invoices_fee_type_check check (fee_type in ('admission', 'monthly', 'yearly', 'exam', 'other'));
+
+update public.student_invoices
+  set due_date = make_date(extract(year from due_date)::integer, extract(month from due_date)::integer, 5)
+  where fee_type = 'monthly'
+    and extract(day from due_date) <> 5;
+
+update public.student_invoices
+  set due_date = make_date(extract(year from due_date)::integer + 1, 3, 31)
+  where fee_type = 'yearly'
+    and extract(month from due_date) = 4
+    and extract(day from due_date) = 1
+    and description !~* 'installment';
 
 create table if not exists public.payments (
   id uuid primary key default gen_random_uuid(),
@@ -288,7 +332,7 @@ begin
     raise exception 'Payment school does not match the student account';
   end if;
   if new.invoice_id is null then return new; end if;
-  select amount_due, student_id into invoice_amount, invoice_student
+  select amount_due + late_fee_amount, student_id into invoice_amount, invoice_student
     from public.student_invoices where id = new.invoice_id for update;
   if not found or invoice_student <> new.student_id then
     raise exception 'Invoice does not belong to this student';
@@ -302,6 +346,7 @@ begin
   return new;
 end
 $$;
+drop trigger if exists validate_student_payment_before_insert on public.payments;
 create trigger validate_student_payment_before_insert
   before insert on public.payments
   for each row execute function public.validate_student_payment();
@@ -559,7 +604,7 @@ begin
   end if;
 
   if p_decision = 'approved' and payment_row.invoice_id is not null then
-    select amount_due into invoice_due
+    select amount_due + late_fee_amount into invoice_due
       from public.student_invoices
       where id = payment_row.invoice_id and student_id = payment_row.student_id
       for update;
@@ -590,6 +635,77 @@ begin
 end
 $$;
 
+create or replace function public.review_student_withdrawal_request(
+  p_request_id uuid,
+  p_decision text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  role_name text;
+  school_scope text;
+  request_row public.student_withdrawal_requests%rowtype;
+  linked_user uuid;
+begin
+  select role, school_id into role_name, school_scope
+    from public.profiles
+    where id = (select auth.uid()) and active;
+  if role_name is null or role_name not in ('superadmin', 'school_admin') then
+    raise exception 'Not authorized to review withdrawal requests';
+  end if;
+  if p_decision is null or p_decision not in ('approved', 'declined') then
+    raise exception 'Decision must be approved or declined';
+  end if;
+
+  select * into request_row
+    from public.student_withdrawal_requests
+    where id = p_request_id
+    for update;
+  if not found or request_row.status <> 'pending' then
+    raise exception 'Withdrawal request is not pending review';
+  end if;
+  if role_name = 'school_admin' and request_row.school_id <> school_scope then
+    raise exception 'School scope denied';
+  end if;
+
+  select user_id into linked_user
+    from public.students
+    where id = request_row.student_id
+      and school_id = request_row.school_id
+    for update;
+  if not found or linked_user is null then
+    raise exception 'Student account was not found';
+  end if;
+
+  update public.student_withdrawal_requests
+    set status = p_decision,
+        reviewed_by = (select auth.uid()),
+        reviewed_at = now()
+    where id = request_row.id;
+
+  if p_decision = 'approved' then
+    update public.students
+      set status = 'inactive'
+      where id = request_row.student_id and status = 'active';
+    if not found then
+      raise exception 'Student record is not active';
+    end if;
+    update public.profiles
+      set active = false
+      where id = linked_user and role = 'student' and active;
+    if not found then
+      raise exception 'Active student profile was not found';
+    end if;
+  end if;
+end
+$$;
+
+revoke all on function public.review_student_withdrawal_request(uuid, text) from public, anon;
+grant execute on function public.review_student_withdrawal_request(uuid, text) to authenticated;
+
 create or replace function public.get_management_summary(p_school_id text default null)
 returns jsonb language plpgsql stable security definer set search_path = ''
 as $$
@@ -615,7 +731,7 @@ begin
 
   select jsonb_build_object(
     'student_count', (select count(*) from public.students s where s.status = 'active' and (chosen_school is null or s.school_id = chosen_school)),
-    'pending_fees', coalesce((select sum(greatest(i.amount_due - coalesce((select sum(p.amount) from public.payments p where p.invoice_id = i.id and p.status = 'approved'), 0), 0)) from public.student_invoices i join public.students s on s.id = i.student_id where i.status in ('pending', 'partial') and (chosen_school is null or s.school_id = chosen_school)), 0),
+    'pending_fees', coalesce((select sum(greatest(i.amount_due + i.late_fee_amount - coalesce((select sum(p.amount) from public.payments p where p.invoice_id = i.id and p.status = 'approved'), 0), 0)) from public.student_invoices i join public.students s on s.id = i.student_id where i.status in ('pending', 'partial') and (chosen_school is null or s.school_id = chosen_school)), 0),
     'collections', jsonb_build_object(
       'day', coalesce((select sum(p.amount) from public.payments p where p.status = 'approved' and p.payment_date = current_date and (chosen_school is null or p.school_id = chosen_school)), 0),
       'week', coalesce((select sum(p.amount) from public.payments p where p.status = 'approved' and p.payment_date >= date_trunc('week', current_date)::date and (chosen_school is null or p.school_id = chosen_school)), 0),
@@ -659,7 +775,7 @@ begin
         'school_id', sc.id,
         'school_name', sc.name,
         'students', (select count(*) from public.students st where st.school_id = sc.id and st.status = 'active'),
-        'pending_fees', coalesce((select sum(greatest(i.amount_due - coalesce((select sum(p.amount) from public.payments p where p.invoice_id = i.id and p.status = 'approved'), 0), 0)) from public.student_invoices i join public.students st on st.id = i.student_id where st.school_id = sc.id and i.status in ('pending', 'partial')), 0),
+        'pending_fees', coalesce((select sum(greatest(i.amount_due + i.late_fee_amount - coalesce((select sum(p.amount) from public.payments p where p.invoice_id = i.id and p.status = 'approved'), 0), 0)) from public.student_invoices i join public.students st on st.id = i.student_id where st.school_id = sc.id and i.status in ('pending', 'partial')), 0),
         'collections', jsonb_build_object(
           'day', p.col_day, 'week', p.col_week, 'month', p.col_month, 'year', p.col_year,
           'cash', jsonb_build_object('day', p.cash_day, 'week', p.cash_week, 'month', p.cash_month, 'year', p.cash_year),
@@ -715,7 +831,7 @@ begin
       'pending_amount', totals.pending_amount
     )), '[]'::jsonb) from (
       select st.school_id, sc.name as school_name, cs.class_name,
-        sum(greatest(i.amount_due - coalesce((select sum(p.amount) from public.payments p where p.invoice_id = i.id and p.status = 'approved'), 0), 0)) as pending_amount
+        sum(greatest(i.amount_due + i.late_fee_amount - coalesce((select sum(p.amount) from public.payments p where p.invoice_id = i.id and p.status = 'approved'), 0), 0)) as pending_amount
       from public.student_invoices i
       join public.students st on st.id = i.student_id
       join public.class_sections cs on cs.id = st.class_section_id
@@ -761,8 +877,9 @@ alter table public.wing_enrollments enable row level security;
 alter table public.student_login_attempts enable row level security;
 
 grant select on public.schools, public.wings to anon, authenticated;
+grant select on public.school_notifications to anon;
 grant select on public.schools to service_role;
-grant select on public.class_sections, public.staff, public.staff_compensation, public.subjects, public.timetable_slots,
+grant select on public.class_sections, public.students, public.staff, public.staff_compensation, public.subjects, public.timetable_slots,
   public.attendance, public.fee_structures, public.fee_breakdowns, public.student_invoices,
   public.payments, public.expenses, public.school_notifications, public.student_documents,
   public.ecommerce_orders, public.wing_enrollments to authenticated;
@@ -774,6 +891,8 @@ grant insert, update, delete on public.wing_enrollments to authenticated;
 revoke update, delete on public.payments from authenticated;
 grant insert, update on public.staff_compensation to authenticated;
 grant all on public.profiles, public.schools, public.staff, public.staff_compensation to service_role;
+grant all on public.fee_structures, public.fee_breakdowns to service_role;
+grant all on public.class_sections, public.students, public.admissions to service_role;
 grant insert on public.admissions to anon, authenticated;
 grant select on public.admissions to authenticated;
 grant update on public.admissions to authenticated;
@@ -791,6 +910,73 @@ grant execute on function public.get_wing_student_options(text) to authenticated
 grant execute on function public.current_teacher_has_class(uuid) to authenticated;
 revoke all on function public.consume_student_login_attempt(text, text) from public, anon, authenticated;
 grant execute on function public.consume_student_login_attempt(text, text) to service_role;
+
+-- Re-running this migration must replace policies, not create duplicates.
+drop policy if exists "Users can read their own profile" on public.profiles;
+drop policy if exists "Student can finish initial password setup" on public.profiles;
+drop policy if exists "Active schools are public" on public.schools;
+drop policy if exists "Active wings are public" on public.wings;
+drop policy if exists "Public can apply for admission" on public.admissions;
+drop policy if exists "Admins can read admissions in scope" on public.admissions;
+drop policy if exists "Admins can decide admissions in scope" on public.admissions;
+drop policy if exists "Authorized users can view student roster" on public.students;
+drop policy if exists "Scoped staff can be read" on public.staff;
+drop policy if exists "School admins manage staff rows" on public.staff;
+drop policy if exists "School admins read compensation" on public.staff_compensation;
+drop policy if exists "Superadmins manage compensation" on public.staff_compensation;
+drop policy if exists "School admins update own school compensation" on public.staff_compensation;
+drop policy if exists "School admins edit own school compensation" on public.staff_compensation;
+drop policy if exists "Class section scope read" on public.class_sections;
+drop policy if exists "School admins manage class sections" on public.class_sections;
+drop policy if exists "Subject scope read" on public.subjects;
+drop policy if exists "School admins manage subjects" on public.subjects;
+drop policy if exists "Timetable scope read" on public.timetable_slots;
+drop policy if exists "School admins manage timetable" on public.timetable_slots;
+drop policy if exists "Teacher and admins view attendance" on public.attendance;
+drop policy if exists "Assigned teachers record attendance" on public.attendance;
+drop policy if exists "School admins correct attendance" on public.attendance;
+drop policy if exists "Assigned teachers correct own attendance" on public.attendance;
+drop policy if exists "Fee structures visible in scope" on public.fee_structures;
+drop policy if exists "Superadmins manage fee structures" on public.fee_structures;
+drop policy if exists "Fee breakdown follows structure scope" on public.fee_breakdowns;
+drop policy if exists "Superadmins manage fee breakdowns" on public.fee_breakdowns;
+drop policy if exists "Invoice scope read" on public.student_invoices;
+drop policy if exists "School admins manage invoices" on public.student_invoices;
+drop policy if exists "Payment scope read" on public.payments;
+drop policy if exists "Students submit payments" on public.payments;
+drop policy if exists "School admins review payments" on public.payments;
+drop policy if exists "Withdrawal request scope read" on public.student_withdrawal_requests;
+drop policy if exists "Students submit withdrawal requests" on public.student_withdrawal_requests;
+drop policy if exists "Expense scope read" on public.expenses;
+drop policy if exists "Admins add expenses in scope" on public.expenses;
+drop policy if exists "Admins update expenses in scope" on public.expenses;
+drop policy if exists "Admins delete expenses in scope" on public.expenses;
+drop policy if exists "School audience can read notifications" on public.school_notifications;
+drop policy if exists "Public can read published school-wide notifications" on public.school_notifications;
+drop policy if exists "School admins read notifications in scope" on public.school_notifications;
+drop policy if exists "School admins create notifications" on public.school_notifications;
+drop policy if exists "School admins update notifications" on public.school_notifications;
+drop policy if exists "School admins delete notifications" on public.school_notifications;
+drop policy if exists "Students and admins can read documents" on public.student_documents;
+drop policy if exists "Admins manage student documents" on public.student_documents;
+drop policy if exists "Customer or commerce admin reads orders" on public.ecommerce_orders;
+drop policy if exists "Customers create orders" on public.ecommerce_orders;
+drop policy if exists "Commerce admins manage orders" on public.ecommerce_orders;
+drop policy if exists "Students and wing admins read wing enrollments" on public.wing_enrollments;
+drop policy if exists "Wing admins manage wing enrollments" on public.wing_enrollments;
+drop policy if exists "Published news is public" on public.news;
+drop policy if exists "Admins can read unpublished news in scope" on public.news;
+drop policy if exists "Admins can publish news in scope" on public.news;
+drop policy if exists "Admins can update news in scope" on public.news;
+drop policy if exists "Admins can delete news in scope" on public.news;
+drop policy if exists "Scoped admins read news" on public.news;
+drop policy if exists "Scoped admins publish news" on public.news;
+drop policy if exists "Scoped admins update news" on public.news;
+drop policy if exists "Scoped admins delete news" on public.news;
+drop policy if exists "Students access own private documents" on storage.objects;
+drop policy if exists "School admins upload student documents" on storage.objects;
+drop policy if exists "School admins read student documents" on storage.objects;
+drop policy if exists "School admins remove student documents" on storage.objects;
 
 drop policy if exists "Users can read their own profile" on public.profiles;
 create policy "Users can read their own profile"
@@ -815,6 +1001,33 @@ create policy "Authorized users can view student roster" on public.students for 
     or (
       public.current_profile_role() in ('superadmin', 'school_admin', 'teacher')
       and public.can_view_school(school_id)
+    )
+  );
+
+create policy "Withdrawal request scope read"
+  on public.student_withdrawal_requests for select to authenticated
+  using (
+    student_id = (
+      select p.student_id
+      from public.profiles p
+      where p.id = (select auth.uid())
+    )
+    or public.can_manage_school(school_id)
+  );
+create policy "Students submit withdrawal requests"
+  on public.student_withdrawal_requests for insert to authenticated
+  with check (
+    student_id = public.current_profile_student_id()
+    and school_id = public.current_profile_school_id()
+    and status = 'pending'
+    and not public.current_profile_must_change_password()
+    and exists (
+      select 1
+      from public.students s
+      where s.id = student_withdrawal_requests.student_id
+        and s.school_id = student_withdrawal_requests.school_id
+        and s.user_id = (select auth.uid())
+        and s.status = 'active'
     )
   );
 
@@ -943,6 +1156,8 @@ create policy "Admins delete expenses in scope" on public.expenses for delete to
 
 create policy "School audience can read notifications" on public.school_notifications for select to authenticated
   using (published and public.can_view_school(school_id));
+create policy "Public can read published school-wide notifications" on public.school_notifications for select to anon, authenticated
+  using (published and audience = 'all');
 create policy "School admins read notifications in scope" on public.school_notifications for select to authenticated
   using (public.can_manage_school(school_id));
 create policy "School admins create notifications" on public.school_notifications for insert to authenticated
