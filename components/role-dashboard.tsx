@@ -2215,13 +2215,44 @@ export function RoleDashboard({
   async function decideAdmission(admission: Row, decision: "approved" | "declined", form?: HTMLFormElement) {
     if (decision === "approved" && form) {
       const fields = new FormData(form);
-      const ok = await apiAction("/api/management/admissions", "POST", {
+      const admissionPayment = data.admissionPayments.find(
+        (payment) => value(payment, "admission_id") === value(admission, "id"),
+      );
+      const shouldConfirmCashPayment = admissionPayment !== undefined
+        && value(admissionPayment, "method") === "cash"
+        && value(admissionPayment, "status") === "pending";
+      if (shouldConfirmCashPayment) {
+        if (!supabase) {
+          setMessage("Supabase is not configured.");
+          setMessageIsError(true);
+          return;
+        }
+        setBusy(true);
+        setMessage("");
+        const { error } = await supabase.rpc("review_admission_payment", {
+          p_payment_id: value(admissionPayment ?? {}, "id"),
+          p_decision: "approved",
+          p_review_note: null,
+        });
+        if (error) {
+          await refresh();
+          setMessage(error.message);
+          setMessageIsError(true);
+          setBusy(false);
+          return;
+        }
+      }
+      const approved = await apiAction("/api/management/admissions", "POST", {
         admissionId: value(admission, "id"),
         classSectionId: String(fields.get("class_section_id") ?? ""),
         rollNumber: String(fields.get("roll_number") ?? ""),
         studentCode: String(fields.get("student_code") ?? ""),
       });
-      if (ok) form.reset();
+      if (approved) {
+        form.reset();
+      } else if (shouldConfirmCashPayment) {
+        await refresh();
+      }
       return;
     }
     if (!supabase) return;
@@ -2496,7 +2527,11 @@ export function RoleDashboard({
   );
   const applicationClassOptions = Array.from(new Set(visibleAdmissions.map((admission) => value(admission, "requested_class")).filter(Boolean))).sort();
   const admissionsById = new Map(data.admissions.map((admission) => [value(admission, "id"), admission]));
-  const pendingAdmissionPayments = data.admissionPayments.filter((payment) => value(payment, "status") === "pending");
+  const pendingAdmissionPayments = data.admissionPayments.filter((payment) => {
+    if (value(payment, "status") !== "pending") return false;
+    const admission = admissionsById.get(value(payment, "admission_id"));
+    return !(value(payment, "method") === "cash" && value(admission ?? {}, "status") === "pending");
+  });
   const schoolCalendarToday = schoolCalendarDate(new Date());
   const schoolToday = schoolCalendarToday.date;
   const currentAcademicStartYear = schoolCalendarToday.month >= 4
@@ -4098,7 +4133,12 @@ export function RoleDashboard({
                           const admissionId = value(admission, "id");
                           const admissionPayment = data.admissionPayments.find((payment) => value(payment, "admission_id") === admissionId);
                           const isPending = value(admission, "status") === "pending";
-                          const admissionFeeConfirmed = !admissionPayment || value(admissionPayment, "status") === "approved";
+                          const pendingCashPayment = value(admissionPayment ?? {}, "method") === "cash"
+                            && value(admissionPayment ?? {}, "status") === "pending";
+                          const admissionFeeConfirmed = !admissionPayment
+                            || value(admissionPayment, "status") === "approved"
+                            || pendingCashPayment;
+                          const approveLabel = pendingCashPayment ? "Approve & confirm cash" : "Approve";
                           const approvedStudent = data.students.find((student) =>
                             value(student, "school_id") === value(admission, "school_id")
                             && value(student, "full_name").trim().toLowerCase() === value(admission, "applicant_name").trim().toLowerCase(),
@@ -4141,7 +4181,7 @@ export function RoleDashboard({
                                         event.preventDefault();
                                         void decideAdmission(admission, "approved", event.currentTarget);
                                       }}>
-                                        <button type="submit" disabled={busy || !matchingSections.length || !admissionFeeConfirmed} className="rounded-lg bg-[#DC2626] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Approve</button>
+                                        <button type="submit" disabled={busy || !matchingSections.length || !admissionFeeConfirmed} className="rounded-lg bg-[#DC2626] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{approveLabel}</button>
                                       </form>
                                       <button type="button" disabled={busy} onClick={() => void decideAdmission(admission, "declined")} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-800 disabled:opacity-50">Decline</button>
                                     </>
@@ -4167,7 +4207,12 @@ export function RoleDashboard({
                       const classXMarks = objectValue(classXDetails.marks);
                       const documents = data.admissionDocuments.filter((document) => value(document, "admission_id") === value(admission, "id"));
                       const admissionPayment = data.admissionPayments.find((payment) => value(payment, "admission_id") === value(admission, "id"));
-                      const admissionFeeConfirmed = !admissionPayment || value(admissionPayment, "status") === "approved";
+                      const pendingCashPayment = value(admissionPayment ?? {}, "method") === "cash"
+                        && value(admissionPayment ?? {}, "status") === "pending";
+                      const admissionFeeConfirmed = !admissionPayment
+                        || value(admissionPayment, "status") === "approved"
+                        || pendingCashPayment;
+                      const approveLabel = pendingCashPayment ? "Approve & confirm cash" : "Approve";
                       const subjects = Array.isArray(admission.stream_subjects)
                         ? admission.stream_subjects.filter((subject): subject is string => typeof subject === "string")
                         : [];
@@ -4243,7 +4288,7 @@ export function RoleDashboard({
                           <input name="roll_number" required placeholder="Roll number" className="rounded-lg border border-ink/15 px-3 py-2 text-sm" />
                           <input name="student_code" placeholder="Student ID (optional)" className="rounded-lg border border-ink/15 px-3 py-2 text-sm" />
                           <div className="flex gap-2 sm:col-span-3">
-                            <button disabled={busy || !admissionFeeConfirmed} className="inline-flex items-center gap-1 rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white disabled:opacity-50"><Check size={14} /> Approve</button>
+                            <button disabled={busy || !admissionFeeConfirmed} className="inline-flex items-center gap-1 rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white disabled:opacity-50"><Check size={14} /> {approveLabel}</button>
                             <button type="button" disabled={busy} onClick={() => void decideAdmission(admission, "declined")} className="inline-flex items-center gap-1 rounded-full border border-red-200 px-4 py-2 text-xs font-bold text-red-800"><X size={14} /> Decline</button>
                           </div>
                         </form>}
@@ -4332,7 +4377,7 @@ export function RoleDashboard({
                       ) : <Empty>No payments match these filters.</Empty>
                     ) : <Empty>No student fee payments have been recorded.</Empty>}
                   </Panel>}
-                  {adminSectionVisible("admissions", "applications") && profile.role !== "wing_admin" && <Panel title="Admission payment approvals" description="Confirm the admission fee here first. Only then can the application be approved and the student account created.">
+                  {adminSectionVisible("admissions", "applications") && profile.role !== "wing_admin" && <Panel title="Admission payment approvals" description="Review non-cash admission payments here. Pending cash is confirmed when you approve its application.">
                     {pendingAdmissionPayments.length ? <div className="space-y-3">{pendingAdmissionPayments.map((payment) => {
                       const admission = admissionsById.get(value(payment, "admission_id"));
                       const proof = data.admissionDocuments.find((document) => value(document, "storage_path") === value(payment, "proof_path"));
