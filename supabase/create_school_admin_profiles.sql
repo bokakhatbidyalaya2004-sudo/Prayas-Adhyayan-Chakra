@@ -7,17 +7,17 @@ begin;
 insert into public.profiles (id, role, school_id)
 values
   (
-    'REPLACE_WITH_BOKAKHAT_ADMIN_AUTH_USER_UUID',
+    '5c177d54-00b5-4b81-85b5-8572be914a35',
     'school_admin',
     'bokakhat-jatiya-bidyalay'
   ),
   (
-    'REPLACE_WITH_MOHURAMUKH_ADMIN_AUTH_USER_UUID',
+    '058de751-7cd6-4661-9135-f50b7279e210',
     'school_admin',
     'mohuramukh-jatiya-bidyalay'
   ),
   (
-    'REPLACE_WITH_BRAHMAPUTRA_ADMIN_AUTH_USER_UUID',
+    '359a6e52-920b-49bc-92b9-77f6d382d215',
     'school_admin',
     'brahmaputra-jatiya-bidyalay'
   )

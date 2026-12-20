@@ -2,7 +2,6 @@ import "server-only";
 
 import { createClient } from "@supabase/supabase-js";
 import type { NextRequest } from "next/server";
-import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
 export type RequestActor = {
   id: string;
@@ -20,8 +19,7 @@ export async function getRequestActor(request: NextRequest): Promise<
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
     || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
     || process.env.SUPABASE_PUBLISHABLE_KEY;
-  const service = createSupabaseServiceClient();
-  if (!url || !anonKey || !service) {
+  if (!url || !anonKey) {
     return { actor: null, error: "Account management is not configured.", status: 500 };
   }
 
@@ -30,13 +28,14 @@ export async function getRequestActor(request: NextRequest): Promise<
 
   const authClient = createClient(url, anonKey, {
     auth: { autoRefreshToken: false, persistSession: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
   });
   const { data: userData, error: authError } = await authClient.auth.getUser(token);
   if (authError || !userData.user) {
     return { actor: null, error: "Your session is invalid or has expired.", status: 401 };
   }
 
-  const { data: profile, error: profileError } = await service
+  const { data: profile, error: profileError } = await authClient
     .from("profiles")
     .select("id, role, school_id, wing_id, active")
     .eq("id", userData.user.id)

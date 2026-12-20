@@ -33,13 +33,15 @@ export async function POST(request: NextRequest) {
   if (actor.role === "school_admin" && schoolId !== actor.school_id) {
     return NextResponse.json({ error: "You cannot add a teacher to another school." }, { status: 403 });
   }
-  const { data: school, error: schoolError } = await service
-    .from("schools")
-    .select("id")
-    .eq("id", schoolId)
-    .maybeSingle();
-  if (schoolError) return NextResponse.json({ error: schoolError.message }, { status: 500 });
-  if (!school) return NextResponse.json({ error: "Choose a valid school." }, { status: 400 });
+  if (actor.role === "superadmin") {
+    const { data: school, error: schoolError } = await service
+      .from("schools")
+      .select("id")
+      .eq("id", schoolId)
+      .maybeSingle();
+    if (schoolError) return NextResponse.json({ error: schoolError.message }, { status: 500 });
+    if (!school) return NextResponse.json({ error: "Choose a valid school." }, { status: 400 });
+  }
 
   if (body.employmentType === "staff") {
     const salary = Number(body.salary ?? 0);
@@ -82,11 +84,15 @@ export async function POST(request: NextRequest) {
   if (!body.password || body.password.length < 10) {
     return NextResponse.json({ error: "Teacher password must be at least 10 characters." }, { status: 400 });
   }
+  if (!body.email?.trim() || !body.email.includes("@")) {
+    return NextResponse.json({ error: "Enter a valid teacher email so they can sign in if phone login is disabled." }, { status: 400 });
+  }
 
   const { data: authData, error: authError } = await service.auth.admin.createUser({
     phone: body.phone.trim(),
     phone_confirm: true,
-    ...(body.email?.trim() ? { email: body.email.trim(), email_confirm: true } : {}),
+    email: body.email.trim(),
+    email_confirm: true,
     password: body.password,
     user_metadata: { account_type: "teacher", school_id: schoolId },
   });
@@ -104,8 +110,8 @@ export async function POST(request: NextRequest) {
       email: body.email?.trim() || null,
       designation: body.designation.trim(),
       employment_type: "teacher",
-      approval_status: "pending",
-      active: false,
+      approval_status: "approved",
+      active: true,
     })
     .select("id")
     .single();
@@ -144,7 +150,7 @@ export async function POST(request: NextRequest) {
     role: "teacher",
     school_id: schoolId,
     staff_id: staff.id,
-    active: false,
+    active: true,
   });
   if (profileError) {
     const salaryCleanup = await service.from("staff_compensation").delete().eq("staff_id", staff.id);
@@ -158,7 +164,7 @@ export async function POST(request: NextRequest) {
 
   return NextResponse.json({
     staffId: staff.id,
-    message: "Teacher account created and submitted for superadmin approval. Access will be enabled after approval.",
+    message: "Teacher account created and enabled.",
   });
 }
 
@@ -193,61 +199,72 @@ export async function PATCH(request: NextRequest) {
   if (body.action === "update") {
     const salary = Number(body.salary);
     if (!body.fullName?.trim() || !body.phone?.trim() || !body.designation?.trim() || !Number.isFinite(salary) || salary < 0) {
-      return NextResponse.json({ error: "Enter the teacher's name, phone, designation, and a valid salary." }, { status: 400 });
+      return NextResponse.json({ error: "Enter the person's name, phone, designation, and a valid salary." }, { status: 400 });
     }
     let updateQuery = service.from("staff")
-      .select("id, user_id, school_id")
-      .eq("id", body.staffId)
-      .eq("employment_type", "teacher");
+      .select("id, user_id, school_id, employment_type, phone")
+      .eq("id", body.staffId);
     if (actor.role === "school_admin") updateQuery = updateQuery.eq("school_id", actor.school_id);
-    const { data: teacher, error: lookupError } = await updateQuery.maybeSingle();
+    const { data: person, error: lookupError } = await updateQuery.maybeSingle();
     if (lookupError) return NextResponse.json({ error: lookupError.message }, { status: 500 });
-    if (!teacher) return NextResponse.json({ error: "Teacher not found in your school." }, { status: 404 });
-    if (!teacher.user_id) return NextResponse.json({ error: "Teacher account is not linked to an active user." }, { status: 409 });
+    if (!person) return NextResponse.json({ error: "Person not found in your school." }, { status: 404 });
 
-    if (body.password && body.password.length < 10) {
-      return NextResponse.json({ error: "A new teacher password must be at least 10 characters." }, { status: 400 });
+    if (person.employment_type === "teacher") {
+      if (!person.user_id) return NextResponse.json({ error: "Teacher account is not linked to an active user." }, { status: 409 });
+      if (!body.email?.trim() || !body.email.includes("@")) {
+        return NextResponse.json({ error: "Enter a valid teacher email to keep email sign-in available." }, { status: 400 });
+      }
+      if (body.password && body.password.length < 10) {
+        return NextResponse.json({ error: "A new teacher password must be at least 10 characters." }, { status: 400 });
+      }
+      if (body.password) {
+        const { error: passwordError } = await service.auth.admin.updateUserById(person.user_id, { password: body.password });
+        if (passwordError) return NextResponse.json({ error: passwordError.message }, { status: 500 });
+      }
+      const authUpdate: { phone?: string; phone_confirm?: boolean; email?: string; email_confirm?: boolean } = {
+        email: body.email.trim(),
+        email_confirm: true,
+        ...(body.phone.trim() !== person.phone
+          ? { phone: body.phone.trim(), phone_confirm: true }
+          : {}),
+      };
+      const { error: authIdentityError } = await service.auth.admin.updateUserById(person.user_id, authUpdate);
+      if (authIdentityError) return NextResponse.json({ error: authIdentityError.message }, { status: 500 });
     }
-    if (body.password && teacher.user_id) {
-      const { error: passwordError } = await service.auth.admin.updateUserById(teacher.user_id, { password: body.password });
-      if (passwordError) return NextResponse.json({ error: passwordError.message }, { status: 500 });
-    }
+
     const { error: updateError } = await service.from("staff").update({
       full_name: body.fullName.trim(),
       phone: body.phone.trim(),
       email: body.email?.trim() || null,
       designation: body.designation.trim(),
-    }).eq("id", teacher.id);
+    }).eq("id", person.id);
     if (updateError) return NextResponse.json({ error: updateError.message }, { status: 500 });
-
-    if (body.phone.trim() !== "") {
-      const { error: phoneError } = await service.auth.admin.updateUserById(teacher.user_id, {
-        phone: body.phone.trim(),
-        phone_confirm: true,
-      });
-      if (phoneError) return NextResponse.json({ error: phoneError.message }, { status: 500 });
-    }
     const { error: salaryError } = await service.from("staff_compensation").upsert({
-      staff_id: teacher.id,
+      staff_id: person.id,
       monthly_salary: salary,
       effective_from: new Date().toISOString().slice(0, 10),
     }, { onConflict: "staff_id,effective_from" });
     if (salaryError) return NextResponse.json({ error: salaryError.message }, { status: 500 });
-    return NextResponse.json({ message: "Teacher account and salary record updated." });
+    return NextResponse.json({
+      message: person.employment_type === "teacher"
+        ? "Teacher account and salary record updated."
+        : "Staff record and salary updated.",
+    });
   }
 
-  if (actor.role !== "superadmin") {
-    return NextResponse.json({ error: "Only a superadmin can approve teacher accounts." }, { status: 403 });
-  }
   if (!["approved", "declined"].includes(body.decision ?? "")) {
     return NextResponse.json({ error: "Choose an approval decision." }, { status: 400 });
   }
-  const { data: staff, error: staffError } = await service
+  let decisionQuery = service
     .from("staff")
-    .select("id, user_id, approval_status")
+    .select("id, user_id, school_id, approval_status")
     .eq("id", body.staffId)
-    .eq("employment_type", "teacher")
-    .maybeSingle();
+    .eq("employment_type", "teacher");
+  if (actor.role === "school_admin") {
+    if (!actor.school_id) return NextResponse.json({ error: "Your account has no assigned school." }, { status: 403 });
+    decisionQuery = decisionQuery.eq("school_id", actor.school_id);
+  }
+  const { data: staff, error: staffError } = await decisionQuery.maybeSingle();
   if (staffError) return NextResponse.json({ error: staffError.message }, { status: 500 });
   if (!staff?.user_id || staff.approval_status !== "pending") {
     return NextResponse.json({ error: "This teacher is not awaiting approval." }, { status: 409 });
@@ -275,18 +292,18 @@ export async function DELETE(request: NextRequest) {
   const { actor, error: actorError, status } = await getRequestActor(request);
   if (!actor) return NextResponse.json({ error: actorError }, { status });
   if (!["superadmin", "school_admin"].includes(actor.role)) {
-    return NextResponse.json({ error: "Only school administrators can deactivate teachers." }, { status: 403 });
+    return NextResponse.json({ error: "Only school administrators can deactivate teachers and staff." }, { status: 403 });
   }
   const service = createSupabaseServiceClient();
   if (!service) return NextResponse.json({ error: "Account management is not configured." }, { status: 503 });
   const staffId = new URL(request.url).searchParams.get("staffId");
-  if (!staffId) return NextResponse.json({ error: "A teacher account is required." }, { status: 400 });
+  if (!staffId) return NextResponse.json({ error: "A teacher or staff record is required." }, { status: 400 });
 
-  let query = service.from("staff").select("id, school_id, user_id").eq("id", staffId).eq("employment_type", "teacher");
+  let query = service.from("staff").select("id, school_id, user_id").eq("id", staffId);
   if (actor.role === "school_admin") query = query.eq("school_id", actor.school_id);
   const { data: staff, error: staffError } = await query.maybeSingle();
   if (staffError) return NextResponse.json({ error: staffError.message }, { status: 500 });
-  if (!staff) return NextResponse.json({ error: "Teacher not found in your school." }, { status: 404 });
+  if (!staff) return NextResponse.json({ error: "Person not found in your school." }, { status: 404 });
 
   const { error: staffUpdateError } = await service.from("staff").update({ active: false }).eq("id", staff.id);
   if (staffUpdateError) return NextResponse.json({ error: staffUpdateError.message }, { status: 500 });
@@ -294,5 +311,5 @@ export async function DELETE(request: NextRequest) {
     const { error: profileError } = await service.from("profiles").update({ active: false }).eq("id", staff.user_id);
     if (profileError) return NextResponse.json({ error: profileError.message }, { status: 500 });
   }
-  return NextResponse.json({ message: "Teacher account deactivated. Historical records were retained." });
+  return NextResponse.json({ message: "Account deactivated. Historical records were retained." });
 }

@@ -1,5 +1,18 @@
 import type { Metadata } from "next";
+import localFont from "next/font/local";
+import { ScrollExperience } from "@/components/scroll-experience";
 import "./globals.css";
+
+const cantarell = localFont({
+  src: [
+    { path: "./fonts/cantarell/Cantarell-Regular.ttf", weight: "400", style: "normal" },
+    { path: "./fonts/cantarell/Cantarell-Bold.ttf", weight: "700", style: "normal" },
+    { path: "./fonts/cantarell/Cantarell-Italic.ttf", weight: "400", style: "italic" },
+    { path: "./fonts/cantarell/Cantarell-BoldItalic.ttf", weight: "700", style: "italic" },
+  ],
+  variable: "--font-cantarell",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "Prayas Adhyayan Chakra | Education, Culture & Community",
@@ -14,7 +27,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body className={`${cantarell.variable} ${cantarell.className}`}>
+        {children}
+        <ScrollExperience />
+      </body>
     </html>
   );
 }

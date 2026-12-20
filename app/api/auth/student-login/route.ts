@@ -1,6 +1,5 @@
 import { createHmac } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
 function failure() {
@@ -11,20 +10,16 @@ function failure() {
 }
 
 export async function POST(request: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-    || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-    || process.env.SUPABASE_PUBLISHABLE_KEY;
   const pepper = process.env.STUDENT_LOGIN_RATE_LIMIT_SECRET;
   const service = createSupabaseServiceClient();
-  if (!url || !anonKey || !pepper || !service) {
+  if (!pepper || !service) {
     return NextResponse.json(
       { error: "Student sign-in is not configured. Contact the PACB administrator." },
       { status: 503 },
     );
   }
 
-  let body: { identifier?: string; dob?: string; password?: string };
+  let body: { identifier?: string; dob?: string };
   try {
     body = await request.json();
   } catch {
@@ -90,29 +85,29 @@ export async function POST(request: NextRequest) {
   }
   if (!profile || !profile.active || profile.role !== "student") return failure();
 
-  if (profile.must_change_password) {
-    if (!body.dob || !/^\d{4}-\d{2}-\d{2}$/.test(body.dob) || student.date_of_birth !== body.dob) {
-      return failure();
-    }
-    const { data: linkData, error: linkError } = await service.auth.admin.generateLink({
-      type: "magiclink",
-      email: student.auth_email,
-    });
-    const tokenHash = linkData?.properties?.hashed_token;
-    if (linkError || !tokenHash) {
-      return NextResponse.json({ error: "Could not start secure student sign-in." }, { status: 503 });
-    }
-    return NextResponse.json({ mode: "initial", tokenHash });
+  if (!body.dob || !/^\d{4}-\d{2}-\d{2}$/.test(body.dob) || student.date_of_birth !== body.dob) {
+    return failure();
   }
 
-  if (!body.password || body.password.length > 256) return failure();
-  const authClient = createClient(url, anonKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const { data: sessionData, error: signInError } = await authClient.auth.signInWithPassword({
+  if (profile.must_change_password) {
+    const { error: updateError } = await service
+      .from("profiles")
+      .update({ must_change_password: false })
+      .eq("id", student.user_id)
+      .eq("role", "student")
+      .eq("active", true);
+    if (updateError) {
+      return NextResponse.json({ error: "Student sign-in is temporarily unavailable." }, { status: 503 });
+    }
+  }
+
+  const { data: linkData, error: linkError } = await service.auth.admin.generateLink({
+    type: "magiclink",
     email: student.auth_email,
-    password: body.password,
   });
-  if (signInError || !sessionData.session) return failure();
-  return NextResponse.json({ mode: "password", session: sessionData.session });
+  const tokenHash = linkData?.properties?.hashed_token;
+  if (linkError || !tokenHash) {
+    return NextResponse.json({ error: "Could not start secure student sign-in." }, { status: 503 });
+  }
+  return NextResponse.json({ tokenHash });
 }

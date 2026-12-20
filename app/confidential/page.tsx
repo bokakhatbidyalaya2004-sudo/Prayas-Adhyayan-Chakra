@@ -9,7 +9,7 @@ export default async function ConfidentialPage() {
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
     return (
-      <main className="min-h-screen bg-[#f1f3eb] px-5 py-12">
+      <main className="min-h-screen bg-[#ffffff] px-5 py-12">
         <div className="mx-auto max-w-2xl rounded-3xl bg-white p-8 shadow-card">
           <h1 className="text-2xl font-bold text-ink">Confidential area</h1>
           <p className="mt-3 leading-7 text-ink/70">Sign-in is unavailable until Supabase is configured for this website.</p>
@@ -20,6 +20,7 @@ export default async function ConfidentialPage() {
   }
 
   const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError?.name === "AuthSessionMissingError") redirect("/admin");
   if (userError) throw userError;
   if (!userData.user) redirect("/admin");
 
@@ -31,7 +32,7 @@ export default async function ConfidentialPage() {
   if (profileError) throw profileError;
   if (profile?.role !== "superadmin") {
     return (
-      <main className="min-h-screen bg-[#f1f3eb] px-5 py-12">
+      <main className="min-h-screen bg-[#ffffff] px-5 py-12">
         <div className="mx-auto max-w-2xl rounded-3xl border border-red-200 bg-white p-8 shadow-card">
           <LockKeyhole className="text-red-700" size={28} aria-hidden="true" />
           <h1 className="mt-4 text-2xl font-bold text-ink">Access restricted</h1>
@@ -43,7 +44,7 @@ export default async function ConfidentialPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f1f3eb] px-5 py-8 sm:py-12">
+    <main className="min-h-screen bg-[#ffffff] px-5 py-8 sm:py-12">
       <article className="mx-auto max-w-3xl rounded-[2rem] border border-ink/10 bg-white p-6 shadow-card sm:p-10">
         <Link href="/" className="inline-flex items-center gap-2 text-sm font-bold text-leaf hover:underline">
           <ArrowLeft size={16} aria-hidden="true" /> Back to website

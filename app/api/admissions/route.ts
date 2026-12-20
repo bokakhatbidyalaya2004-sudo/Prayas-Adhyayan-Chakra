@@ -1,5 +1,6 @@
-import { createCipheriv, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { encryptAadhaar, getAadhaarEncryptionKey } from "@/lib/aadhaar-crypto";
 import { getAdmissionStream, isNewAdmissionClass } from "@/lib/admissions";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
@@ -47,20 +48,6 @@ function numberValue(body: JsonBody, key: string, label: string, max = 100): num
   if (typeof value !== "string" || !value.trim()) return `${label} is required.`;
   const number = Number(value);
   return Number.isFinite(number) && number >= 0 && number <= max ? number : `${label} must be between 0 and ${max}.`;
-}
-
-function aadhaarCipherKey(): Buffer | null {
-  const configuredKey = process.env.ADMISSIONS_ENCRYPTION_KEY;
-  if (!configuredKey) return null;
-  const key = Buffer.from(configuredKey, "base64");
-  return key.length === 32 ? key : null;
-}
-
-function encryptAadhaar(value: string, key: Buffer): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-  return `v1:${iv.toString("base64")}:${cipher.getAuthTag().toString("base64")}:${encrypted.toString("base64")}`;
 }
 
 async function findAdmissionFee(
@@ -330,7 +317,7 @@ export async function POST(request: NextRequest) {
   const rateLimitError = await checkSubmissionRate(request, service);
   if (rateLimitError) return rateLimitError;
 
-  const key = aadhaarCipherKey();
+  const key = getAadhaarEncryptionKey();
   if (!key) {
     return NextResponse.json({ error: "Secure application storage is not configured. Contact the PACB administrator." }, { status: 503 });
   }
@@ -479,11 +466,11 @@ export async function POST(request: NextRequest) {
   const paymentMethod = stringValue(body, "paymentMethod", 20).toLowerCase();
   const referenceNumber = stringValue(body, "referenceNumber", 100);
   if (fee && Number(fee.amount) > 0) {
-    if (!["gpay", "paytm", "phonepe", "cash"].includes(paymentMethod)) {
-      return NextResponse.json({ error: "Select a payment method for the configured admission fee." }, { status: 400 });
+    if (paymentMethod === "razorpay") {
+      return NextResponse.json({ error: "Razorpay checkout is not available yet. Choose cash or try again later." }, { status: 503 });
     }
-    if (paymentMethod !== "cash" && !referenceNumber) {
-      return NextResponse.json({ error: "Enter the UPI transaction reference number." }, { status: 400 });
+    if (paymentMethod !== "cash") {
+      return NextResponse.json({ error: "Select a payment method for the configured admission fee." }, { status: 400 });
     }
   } else if (paymentMethod || referenceNumber || uploadTypes.includes("payment_proof")) {
     return NextResponse.json({ error: "Payment details are unavailable because no admission fee is configured for this class." }, { status: 400 });

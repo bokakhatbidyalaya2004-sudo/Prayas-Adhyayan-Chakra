@@ -1,9 +1,45 @@
 "use client";
 
 import Image from "next/image";
-import { ArrowUpRight, CalendarDays, ExternalLink, Play } from "lucide-react";
+import {
+  ArrowUpRight,
+  Briefcase,
+  Building,
+  CalendarDays,
+  Clapperboard,
+  Cpu,
+  Flag,
+  Globe,
+  Heart,
+  LayoutGrid,
+  Leaf,
+  MapPin,
+  Microscope,
+  Scale,
+  Trophy,
+  UserCheck,
+  ExternalLink,
+  Play,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { NEWS_CATEGORIES, NewsItem, safeHttpUrl, youtubeEmbedUrl } from "@/lib/news";
+
+const categoryIcons = {
+  All: LayoutGrid,
+  Politics: Scale,
+  Sports: Trophy,
+  Assam: MapPin,
+  National: Flag,
+  International: Globe,
+  Entertainment: Clapperboard,
+  Technology: Cpu,
+  Business: Briefcase,
+  Health: Heart,
+  Science: Microscope,
+  Environment: Leaf,
+  Government: Building,
+  Employment: UserCheck,
+};
 
 function NewsCard({ item }: { item: NewsItem }) {
   const video = youtubeEmbedUrl(item.video_url);
@@ -12,7 +48,7 @@ function NewsCard({ item }: { item: NewsItem }) {
 
   return (
     <article className="group overflow-hidden rounded-3xl border border-ink/10 bg-white shadow-card transition hover:-translate-y-1">
-      <div className="relative aspect-[16/9] overflow-hidden bg-[#e6e9df]">
+      <div className="relative aspect-[16/9] overflow-hidden bg-[#fff5f6]">
         {video ? (
           <iframe
             src={video}
@@ -33,7 +69,7 @@ function NewsCard({ item }: { item: NewsItem }) {
             referrerPolicy="no-referrer"
           />
         ) : (
-          <div className="flex h-full items-center justify-center bg-gradient-to-br from-[#dce8dc] to-[#f0dfc0]">
+          <div className="flex h-full items-center justify-center bg-gradient-to-br from-[#dce8dc] to-[#fff0f2]">
             <Image
               src="/images/Prayas/logo.jpg"
               alt=""
@@ -102,21 +138,25 @@ export function NewsFeed({
   return (
     <div>
       <div className="news-scroll -mx-5 flex gap-2 overflow-x-auto px-5 pb-3 sm:mx-0 sm:px-0">
-        {NEWS_CATEGORIES.map((item) => (
-          <button
-            type="button"
-            key={item}
-            onClick={() => setCategory(item)}
-            aria-pressed={category === item}
-            className={`shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition ${
-              category === item
-                ? "border-ink bg-ink text-white"
-                : "border-ink/15 bg-white text-ink/70 hover:border-leaf hover:text-leaf"
-            }`}
-          >
-            {item}
-          </button>
-        ))}
+        {NEWS_CATEGORIES.map((item) => {
+          const Icon = categoryIcons[item];
+          return (
+            <button
+              type="button"
+              key={item}
+              onClick={() => setCategory(item)}
+              aria-pressed={category === item}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold transition ${
+                category === item
+                  ? "border-leaf bg-leaf text-white"
+                  : "border-ink/15 bg-white text-ink/70 hover:border-leaf hover:text-leaf"
+              }`}
+            >
+              <Icon size={14} aria-hidden="true" />
+              {item}
+            </button>
+          );
+        })}
       </div>
       {error ? (
         <div role="alert" className="mt-8 rounded-2xl border border-red-300 bg-red-50 p-5 text-sm text-red-900">
