@@ -418,13 +418,6 @@ export function AmarPatherStorefront({
         </div>
       </section>
 
-      <footer className="bg-[#183b2c] px-5 py-8 text-sm text-white/75">
-        <div className="mx-auto flex max-w-7xl flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <p><span className="font-extrabold text-white">AMAR PATHER</span> <span className="mx-2 text-white/30">·</span> Rooted in Assam, made for you.</p>
-          <div className="flex gap-5"><Link href={customerSignedIn ? ACCOUNT_URL : LOGIN_URL} className="hover:text-white">{customerSignedIn ? "My account" : "Customer sign in"}</Link><Link href="/amar-pather/admin" className="hover:text-white">Store admin</Link></div>
-        </div>
-      </footer>
-
       <nav
         aria-label="Mobile storefront navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-[#294538]/10 bg-[#f7f5ef]/95 pb-[env(safe-area-inset-bottom)] text-[#31553f] shadow-[0_-8px_24px_rgba(36,53,43,.08)] backdrop-blur md:hidden"

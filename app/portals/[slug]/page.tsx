@@ -28,8 +28,19 @@ function SchoolPortal({ portal }: { portal: Portal }) {
       <SiteHeader schoolSlug={portal.slug} />
       <main id="school-home" className="section-anchor min-h-screen bg-cream px-5 py-8 sm:py-12">
         <div className="mx-auto max-w-7xl">
-        <section className="mt-5 grid grid-cols-[minmax(0,1fr)_minmax(90px,0.4fr)] overflow-hidden rounded-[2rem] border border-ink/10 bg-white shadow-card lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
-          <div className="flex flex-col justify-center p-4 sm:p-7 lg:p-8">
+        <section className="relative isolate mt-5 grid grid-cols-1 overflow-hidden rounded-[2rem] border border-ink/10 bg-white shadow-card sm:grid-cols-[minmax(0,1fr)_minmax(90px,0.4fr)] lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
+          {portal.imageFit === "contain" && (
+            <div className="pointer-events-none absolute right-0 top-0 h-44 w-44 opacity-[.08] sm:hidden">
+              <Image
+                src={portal.image}
+                alt=""
+                fill
+                sizes="176px"
+                className="object-contain"
+              />
+            </div>
+          )}
+          <div className="relative z-10 flex flex-col justify-center p-4 sm:p-7 lg:p-8">
             <p className="text-xs font-bold uppercase tracking-[.2em] text-leaf">Prayas Adhyayan Chakra · School</p>
             <h1 className="mt-2 text-2xl font-bold leading-tight text-ink sm:text-4xl">{portal.name}</h1>
             {portal.meta && <p className="mt-2 text-sm font-semibold text-ink/55">{portal.meta}</p>}
@@ -43,7 +54,7 @@ function SchoolPortal({ portal }: { portal: Portal }) {
               </Link>
             </div>
           </div>
-          <div className="relative min-h-[160px] bg-white sm:min-h-[220px] lg:min-h-[260px]">
+          <div className={`relative min-h-[160px] bg-white sm:min-h-[220px] lg:min-h-[260px] ${portal.imageFit === "contain" ? "hidden sm:block" : ""}`}>
             <Image
               src={portal.image}
               alt={portal.imageAlt ?? `${portal.name} ${portal.imageFit === "contain" ? "logo" : "campus"}`}

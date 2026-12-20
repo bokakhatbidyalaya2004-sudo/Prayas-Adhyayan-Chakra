@@ -1,4 +1,3 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { SiteHeader } from "@/components/site-header";
 
@@ -33,16 +32,6 @@ export function PolicyPageLayout({
           </div>
         </article>
       </main>
-      <footer className="bg-[#183b2c] px-5 py-5 text-xs text-white/70">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <Link href="/" className="font-semibold text-white hover:text-[#f0d48e]">Prayas Adhyayan Chakra · Bokakhat, Assam</Link>
-          <nav aria-label="Policy navigation" className="flex flex-wrap gap-x-4 gap-y-2">
-            <Link href="/privacy-policy" className="hover:text-white">Privacy policy</Link>
-            <Link href="/refund-policy" className="hover:text-white">Refund policy</Link>
-            <Link href="/#contact" className="hover:text-white">Contact</Link>
-          </nav>
-        </div>
-      </footer>
     </div>
   );
 }

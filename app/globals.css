@@ -5,7 +5,7 @@
 :root {
   color-scheme: light;
   scroll-behavior: smooth;
-  --color-ink: 55 65 81;
+  --color-ink: 17 17 17;
   --color-leaf: 220 38 38;
   --color-cream: 255 255 255;
   --color-saffron: 248 113 113;
@@ -15,21 +15,21 @@
 }
 
 [data-school-theme="red"] {
-  --color-ink: 55 65 81;
+  --color-ink: 17 17 17;
   --color-leaf: 220 38 38;
   --color-cream: 255 255 255;
   --color-saffron: 248 113 113;
 }
 
 [data-school-theme="green"] {
-  --color-ink: 55 65 81;
+  --color-ink: 17 17 17;
   --color-leaf: 22 132 81;
   --color-cream: 255 255 255;
   --color-saffron: 74 166 119;
 }
 
 [data-school-theme="blue"] {
-  --color-ink: 55 65 81;
+  --color-ink: 17 17 17;
   --color-leaf: 37 99 235;
   --color-cream: 255 255 255;
   --color-saffron: 96 165 250;
@@ -128,6 +128,87 @@ tbody tr:hover {
 ::selection {
   background: rgb(var(--color-leaf) / .16);
   color: rgb(var(--color-ink));
+}
+
+@media (max-width: 639px) {
+  .public-mobile-type-scale .text-xs:not(input):not(textarea):not(select) {
+    font-size: 0.675rem;
+  }
+
+  .public-mobile-type-scale .text-sm:not(input):not(textarea):not(select) {
+    font-size: 0.7875rem;
+  }
+
+  .public-mobile-type-scale .text-base:not(input):not(textarea):not(select) {
+    font-size: 0.9rem;
+  }
+
+  .public-mobile-type-scale .text-lg:not(input):not(textarea):not(select) {
+    font-size: 1.0125rem;
+  }
+
+  .public-mobile-type-scale .text-xl:not(input):not(textarea):not(select) {
+    font-size: 1.125rem;
+  }
+
+  .public-mobile-type-scale .text-2xl:not(input):not(textarea):not(select) {
+    font-size: 1.35rem;
+  }
+
+  .public-mobile-type-scale .text-3xl:not(input):not(textarea):not(select) {
+    font-size: 1.6875rem;
+  }
+
+  .public-mobile-type-scale .text-4xl:not(input):not(textarea):not(select) {
+    font-size: 2.025rem;
+  }
+
+  .public-mobile-type-scale .text-5xl:not(input):not(textarea):not(select) {
+    font-size: 2.7rem;
+  }
+
+  .public-mobile-type-scale .text-6xl:not(input):not(textarea):not(select) {
+    font-size: 3.375rem;
+  }
+
+  .public-mobile-type-scale .text-7xl:not(input):not(textarea):not(select) {
+    font-size: 4.05rem;
+  }
+
+  .public-mobile-type-scale .text-8xl:not(input):not(textarea):not(select) {
+    font-size: 5.4rem;
+  }
+
+  .public-mobile-type-scale .text-9xl:not(input):not(textarea):not(select) {
+    font-size: 7.2rem;
+  }
+
+  .public-mobile-type-scale [class~="text-[10px]"]:not(input):not(textarea):not(select) {
+    font-size: 9px;
+  }
+
+  .public-mobile-type-scale [class~="text-[11px]"]:not(input):not(textarea):not(select) {
+    font-size: 10px;
+  }
+
+  .public-mobile-type-scale [class~="text-[12px]"]:not(input):not(textarea):not(select) {
+    font-size: 11px;
+  }
+
+  .public-mobile-type-scale [class~="text-[14px]"]:not(input):not(textarea):not(select) {
+    font-size: 13px;
+  }
+
+  .public-mobile-type-scale [class~="text-[15px]"]:not(input):not(textarea):not(select) {
+    font-size: 14px;
+  }
+
+  .public-mobile-type-scale button,
+  .public-mobile-type-scale a.inline-flex.rounded-full {
+    min-height: 2.25rem;
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
 }
 
 .page-shell {
