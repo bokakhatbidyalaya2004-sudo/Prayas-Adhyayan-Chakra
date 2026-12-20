@@ -7,6 +7,8 @@ import {
   Building,
   CalendarDays,
   Clapperboard,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   Flag,
   Globe,
@@ -43,7 +45,6 @@ const categoryIcons = {
 
 function NewsCard({ item }: { item: NewsItem }) {
   const video = youtubeEmbedUrl(item.video_url);
-  const videoLink = video ? safeHttpUrl(item.video_url) : null;
   const image = safeHttpUrl(item.image_url);
   const link = safeHttpUrl(item.link_url);
   const storyText = [item.description, item.content]
@@ -73,14 +74,13 @@ function NewsCard({ item }: { item: NewsItem }) {
   }, [expanded, storyText]);
 
   return (
-    <article className="group overflow-hidden rounded-3xl border border-ink/10 bg-white shadow-card transition hover:-translate-y-1">
+    <article className="group flex h-full flex-col overflow-hidden rounded-3xl border border-ink/10 bg-white shadow-card transition hover:-translate-y-1">
       <div className="relative aspect-[16/9] overflow-hidden bg-[#fff5f6]">
         {video ? (
           <iframe
             src={video}
             title={item.title}
             className="absolute inset-0 h-full w-full"
-            loading="lazy"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             referrerPolicy="strict-origin-when-cross-origin"
             allowFullScreen
@@ -107,11 +107,8 @@ function NewsCard({ item }: { item: NewsItem }) {
             <Play className="absolute h-7 w-7 text-leaf/70" />
           </div>
         )}
-        <span className="absolute left-4 top-4 rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold uppercase tracking-[.12em] text-leaf">
-          {item.category}
-        </span>
       </div>
-      <div className="p-3 sm:p-6">
+      <div className="flex flex-1 flex-col p-3 sm:p-6">
         <div className="mb-2 flex items-center gap-1.5 text-[10px] text-ink/50 sm:mb-3 sm:gap-2 sm:text-xs">
           <CalendarDays size={12} aria-hidden="true" className="sm:h-[14px] sm:w-[14px]" />
           <time dateTime={item.created_at}>
@@ -150,19 +147,9 @@ function NewsCard({ item }: { item: NewsItem }) {
             href={link}
             target="_blank"
             rel="noreferrer"
-            className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-leaf hover:underline sm:mt-5 sm:gap-2 sm:text-sm"
+            className="mt-auto inline-flex items-center gap-1.5 pt-4 text-xs font-bold text-leaf hover:underline sm:gap-2 sm:text-sm"
           >
             Read more <ExternalLink size={13} aria-hidden="true" className="sm:h-[15px] sm:w-[15px]" />
-          </a>
-        )}
-        {videoLink && (
-          <a
-            href={videoLink}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-leaf hover:underline sm:gap-2 sm:text-sm"
-          >
-            Watch on YouTube <ExternalLink size={13} aria-hidden="true" className="sm:h-[15px] sm:w-[15px]" />
           </a>
         )}
       </div>
@@ -183,10 +170,28 @@ export function NewsFeed({
   const filtered = useMemo(
     () =>
       category === "All"
-        ? items.slice(0, 4)
-        : items.filter((item) => item.category === category).slice(0, 4),
+        ? items
+        : items.filter((item) => item.category === category),
     [category, items],
   );
+  const pages = useMemo(() => {
+    const result: NewsItem[][] = [];
+    for (let index = 0; index < filtered.length; index += 4) {
+      result.push(filtered.slice(index, index + 4));
+    }
+    return result;
+  }, [filtered]);
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const [activePage, setActivePage] = useState(0);
+
+  const scrollToPage = (pageIndex: number) => {
+    const container = pagesRef.current;
+    if (!container) return;
+
+    const nextPage = Math.max(0, Math.min(pageIndex, pages.length - 1));
+    container.scrollTo({ left: nextPage * container.clientWidth, behavior: "smooth" });
+    setActivePage(nextPage);
+  };
 
   return (
     <div>
@@ -197,7 +202,11 @@ export function NewsFeed({
             <button
               type="button"
               key={item}
-              onClick={() => setCategory(item)}
+              onClick={() => {
+                setCategory(item);
+                setActivePage(0);
+                pagesRef.current?.scrollTo({ left: 0, behavior: "smooth" });
+              }}
               aria-pressed={category === item}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold transition ${
                 category === item
@@ -216,11 +225,59 @@ export function NewsFeed({
           News could not be loaded: {error}
         </div>
       ) : filtered.length ? (
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-5">
-          {filtered.map((item) => (
-            <NewsCard key={item.id} item={item} />
-          ))}
-        </div>
+        <>
+          <div
+            ref={pagesRef}
+            role="region"
+            aria-label="News cards; scroll horizontally to see more"
+            tabIndex={0}
+            onScroll={(event) => {
+              const nextPage = Math.round(
+                event.currentTarget.scrollLeft / event.currentTarget.clientWidth,
+              );
+              setActivePage((current) => current === nextPage ? current : nextPage);
+            }}
+            className="news-scroll mt-6 flex snap-x snap-mandatory overflow-x-auto"
+          >
+            {pages.map((pageItems, pageIndex) => (
+              <div
+                key={`${category}-${pageIndex}`}
+                className="grid min-w-full snap-start grid-cols-2 gap-3 sm:gap-5"
+              >
+                {pageItems.map((item) => (
+                  <NewsCard key={item.id} item={item} />
+                ))}
+              </div>
+            ))}
+          </div>
+          {pages.length > 1 && (
+            <div className="mt-3 flex items-center justify-between">
+              <p className="text-xs text-ink/55">
+                Page {activePage + 1} of {pages.length}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  aria-label="Show previous news page"
+                  disabled={activePage === 0}
+                  onClick={() => scrollToPage(activePage - 1)}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-ink/15 text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronLeft size={17} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Show next news page"
+                  disabled={activePage >= pages.length - 1}
+                  onClick={() => scrollToPage(activePage + 1)}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-ink/15 text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronRight size={17} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       ) : (
         <div className="mt-6 rounded-3xl border border-dashed border-ink/20 bg-white/60 px-6 py-14 text-center">
           <p className="text-lg font-bold text-ink">

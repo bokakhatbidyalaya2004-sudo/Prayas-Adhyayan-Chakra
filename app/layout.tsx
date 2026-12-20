@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import { PublicTypographyScope } from "@/components/public-typography-scope";
+import { SiteFooter } from "@/components/site-footer";
 import { ScrollExperience } from "@/components/scroll-experience";
 import "./globals.css";
 
@@ -28,7 +30,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className={`${cantarell.variable} ${cantarell.className}`}>
-        {children}
+        <PublicTypographyScope footer={<SiteFooter />}>{children}</PublicTypographyScope>
         <ScrollExperience />
       </body>
     </html>

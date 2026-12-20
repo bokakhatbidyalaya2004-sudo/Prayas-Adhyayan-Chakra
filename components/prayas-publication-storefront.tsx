@@ -226,13 +226,6 @@ export function PrayasPublicationStorefront({
         </div>
       </section>
 
-      <footer className="bg-[#392b2b] px-5 py-8 text-sm text-white/70">
-        <div className="mx-auto flex max-w-7xl flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <p><span className="font-extrabold text-white">PRAYAS PUBLICATION</span><span className="mx-2 text-white/30">·</span> Books and ideas from Prayas Adhyayan Chakra.</p>
-          <div className="flex gap-5"><Link href={ACCOUNT_URL} className="hover:text-white">Customer account</Link><Link href="/prayas-publication/admin" className="hover:text-white">Store admin</Link><Link href="/#wings" className="hover:text-white">Back to Prayas</Link></div>
-        </div>
-      </footer>
-
       <nav aria-label="Mobile storefront navigation" className="fixed inset-x-0 bottom-0 z-40 border-t border-[#342d23]/10 bg-[#f7f3e8]/95 pb-[env(safe-area-inset-bottom)] text-[#5b3931] shadow-[0_-8px_24px_rgba(36,53,43,.08)] backdrop-blur md:hidden">
         <div className="mx-auto grid max-w-7xl grid-cols-3">
           <Link href="/prayas-publication" className="flex min-h-16 flex-col items-center justify-center gap-1 py-2 text-[10px] font-semibold"><LibraryBig size={19} /><span>Home</span></Link>
