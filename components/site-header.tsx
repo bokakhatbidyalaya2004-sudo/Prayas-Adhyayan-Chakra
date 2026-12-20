@@ -8,6 +8,7 @@ import {
   BookOpen,
   CalendarDays,
   CircleDollarSign,
+  Download,
   FilePlus2,
   Home,
   Info,
@@ -23,7 +24,12 @@ import {
   TrendingDown,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+type BeforeInstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+};
 
 type NavigationItem = {
   label: string;
@@ -144,6 +150,9 @@ export function SiteHeader({
   onSignOut?: () => void | Promise<void>;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [appInstalled, setAppInstalled] = useState(false);
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
   const isChitrakala = wingSlug === "bokakhat-chitrakala-bidyalay";
   const isSangeet = wingSlug === "sangeet-kala-academy";
   const isKabyaKanon = wingSlug === "prayas-kabya-kanon";
@@ -173,6 +182,51 @@ export function SiteHeader({
     ? { href: "/#schools", label: "Back to schools" }
     : backLink;
 
+  useEffect(() => {
+    const displayMode = window.matchMedia("(display-mode: standalone)");
+    setAppInstalled(
+      displayMode.matches ||
+        (navigator as Navigator & { standalone?: boolean }).standalone === true,
+    );
+
+    const handleBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as BeforeInstallPromptEvent);
+      setShowInstallHelp(false);
+    };
+    const handleAppInstalled = () => {
+      setInstallPrompt(null);
+      setAppInstalled(true);
+      setShowInstallHelp(false);
+    };
+
+    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    window.addEventListener("appinstalled", handleAppInstalled);
+
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", handleAppInstalled);
+    };
+  }, []);
+
+  const handleInstall = async () => {
+    if (!installPrompt) {
+      setShowInstallHelp((show) => !show);
+      return;
+    }
+
+    try {
+      await installPrompt.prompt();
+      const { outcome } = await installPrompt.userChoice;
+      setInstallPrompt(null);
+      if (outcome === "accepted") setAppInstalled(true);
+    } catch (error) {
+      console.error("Could not open the app installation prompt.", error);
+      setInstallPrompt(null);
+      setShowInstallHelp(true);
+    }
+  };
+
   return (
     <header className="site-header sticky top-0 z-30 border-b border-ink/10 bg-cream/90 backdrop-blur-xl">
       <div className={`relative mx-auto flex max-w-7xl items-center justify-between gap-5 px-5 py-3 lg:px-8 ${compactNavigation ? "lg:gap-2" : ""}`}>
@@ -198,16 +252,40 @@ export function SiteHeader({
             </span>
           </Link>
         </div>
-        <button
-          type="button"
-          aria-label={menuOpen ? "Close navigation" : "Open navigation"}
-          aria-expanded={menuOpen}
-          aria-controls="main-navigation"
-          onClick={() => setMenuOpen((open) => !open)}
-          className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-ink/15 text-ink lg:hidden"
-        >
-          {menuOpen ? <X size={22} aria-hidden="true" /> : <Menu size={22} aria-hidden="true" />}
-        </button>
+        <div className="relative flex items-center gap-2">
+          {!appInstalled && (
+            <button
+              type="button"
+              onClick={() => void handleInstall()}
+              aria-label="Install Prayas Adhyayan Chakra"
+              title="Install app"
+              aria-expanded={showInstallHelp}
+              aria-controls="install-app-help"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-ink/15 text-ink transition hover:bg-white/70 hover:text-leaf"
+            >
+              <Download size={19} aria-hidden="true" />
+            </button>
+          )}
+          {showInstallHelp && !installPrompt && !appInstalled && (
+            <p
+              id="install-app-help"
+              role="status"
+              className="absolute right-0 top-full z-50 mt-2 w-72 rounded-xl border border-ink/10 bg-white p-3 text-xs leading-5 text-ink shadow-card"
+            >
+              On iPhone or iPad, tap Share, then Add to Home Screen. Otherwise, choose Install app or Add to Home Screen from your browser menu.
+            </p>
+          )}
+          <button
+            type="button"
+            aria-label={menuOpen ? "Close navigation" : "Open navigation"}
+            aria-expanded={menuOpen}
+            aria-controls="main-navigation"
+            onClick={() => setMenuOpen((open) => !open)}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-ink/15 text-ink lg:hidden"
+          >
+            {menuOpen ? <X size={22} aria-hidden="true" /> : <Menu size={22} aria-hidden="true" />}
+          </button>
+        </div>
         <nav
           id="main-navigation"
           aria-label={schoolSlug ? "School navigation" : isChitrakala ? adminMode ? "Chitrakala admin navigation" : "Chitrakala navigation" : isSangeet ? adminMode ? "Sangeet admin navigation" : "Sangeet navigation" : isKabyaKanon ? adminMode ? "Kabya Kanon admin navigation" : "Kabya Kanon navigation" : "Main navigation"}
