@@ -44,16 +44,24 @@ export function youtubeEmbedUrl(value: string | null): string | null {
   if (!safeUrl) return null;
   const url = new URL(safeUrl);
   let videoId: string | null = null;
+  const hostname = url.hostname.toLowerCase();
+  const pathSegments = url.pathname.split("/").filter(Boolean);
 
-  if (url.hostname === "youtu.be" || url.hostname === "www.youtu.be") {
-    videoId = url.pathname.slice(1);
-  } else if (url.hostname.endsWith("youtube.com")) {
-    if (url.pathname === "/watch") videoId = url.searchParams.get("v");
-    else if (url.pathname.startsWith("/embed/")) videoId = url.pathname.split("/")[2];
-    else if (url.pathname.startsWith("/shorts/")) videoId = url.pathname.split("/")[2];
+  if (hostname === "youtu.be" || hostname.endsWith(".youtu.be")) {
+    videoId = pathSegments[0] ?? null;
+  } else if (
+    hostname === "youtube.com" ||
+    hostname.endsWith(".youtube.com") ||
+    hostname === "youtube-nocookie.com" ||
+    hostname.endsWith(".youtube-nocookie.com")
+  ) {
+    if (pathSegments[0] === "watch") videoId = url.searchParams.get("v");
+    else if (["embed", "shorts", "live", "v"].includes(pathSegments[0] ?? "")) {
+      videoId = pathSegments[1] ?? null;
+    }
   }
 
   return videoId && /^[\w-]{11}$/.test(videoId)
-    ? `https://www.youtube-nocookie.com/embed/${videoId}`
+    ? `https://www.youtube.com/embed/${videoId}?playsinline=1&rel=0`
     : null;
 }

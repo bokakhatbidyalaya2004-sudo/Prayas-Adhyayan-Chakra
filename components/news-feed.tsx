@@ -21,7 +21,7 @@ import {
   ExternalLink,
   Play,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { NEWS_CATEGORIES, NewsItem, safeHttpUrl, youtubeEmbedUrl } from "@/lib/news";
 
 const categoryIcons = {
@@ -43,8 +43,34 @@ const categoryIcons = {
 
 function NewsCard({ item }: { item: NewsItem }) {
   const video = youtubeEmbedUrl(item.video_url);
+  const videoLink = video ? safeHttpUrl(item.video_url) : null;
   const image = safeHttpUrl(item.image_url);
   const link = safeHttpUrl(item.link_url);
+  const storyText = [item.description, item.content]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("\n\n");
+  const [expanded, setExpanded] = useState(false);
+  const [canExpand, setCanExpand] = useState(false);
+  const storyTextRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    const textElement = storyTextRef.current;
+    if (!textElement || expanded) return;
+
+    const updateOverflow = () => {
+      setCanExpand(textElement.scrollHeight > textElement.clientHeight + 1);
+    };
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(textElement.parentElement ?? textElement);
+    window.addEventListener("resize", updateOverflow);
+    updateOverflow();
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateOverflow);
+    };
+  }, [expanded, storyText]);
 
   return (
     <article className="group overflow-hidden rounded-3xl border border-ink/10 bg-white shadow-card transition hover:-translate-y-1">
@@ -54,6 +80,7 @@ function NewsCard({ item }: { item: NewsItem }) {
             src={video}
             title={item.title}
             className="absolute inset-0 h-full w-full"
+            loading="lazy"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             referrerPolicy="strict-origin-when-cross-origin"
             allowFullScreen
@@ -96,11 +123,27 @@ function NewsCard({ item }: { item: NewsItem }) {
           </time>
         </div>
         <h3 className="text-base font-bold leading-snug text-ink sm:text-xl">{item.title}</h3>
-        <p className="mt-2 text-xs leading-5 text-ink/65 sm:text-sm sm:leading-6">{item.description}</p>
-        {item.content && (
-          <p className="mt-3 line-clamp-3 text-xs leading-5 text-ink/75 sm:text-sm sm:leading-6">
-            {item.content}
-          </p>
+        {storyText && (
+          <div className="mt-2">
+            <p
+              ref={storyTextRef}
+              className={`whitespace-pre-line text-xs leading-5 text-ink/65 sm:text-sm sm:leading-6 ${
+                expanded ? "" : "line-clamp-4"
+              }`}
+            >
+              {storyText}
+            </p>
+            {(canExpand || expanded) && (
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setExpanded((value) => !value)}
+                className="mt-1 text-xs font-bold text-leaf hover:underline sm:text-sm"
+              >
+                {expanded ? "Show less" : "Show more"}
+              </button>
+            )}
+          </div>
         )}
         {link && (
           <a
@@ -110,6 +153,16 @@ function NewsCard({ item }: { item: NewsItem }) {
             className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-leaf hover:underline sm:mt-5 sm:gap-2 sm:text-sm"
           >
             Read more <ExternalLink size={13} aria-hidden="true" className="sm:h-[15px] sm:w-[15px]" />
+          </a>
+        )}
+        {videoLink && (
+          <a
+            href={videoLink}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-leaf hover:underline sm:gap-2 sm:text-sm"
+          >
+            Watch on YouTube <ExternalLink size={13} aria-hidden="true" className="sm:h-[15px] sm:w-[15px]" />
           </a>
         )}
       </div>
