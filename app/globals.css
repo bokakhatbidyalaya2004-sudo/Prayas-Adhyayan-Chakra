@@ -37,11 +37,18 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 html {
   scroll-padding-top: 5rem;
-  scrollbar-color: rgb(var(--color-leaf) / .45) rgb(var(--color-soft));
 }
 
 body {
@@ -223,20 +230,6 @@ tbody tr:hover {
 .page-shell article.group:hover {
   border-color: rgb(var(--color-leaf) / .24);
   box-shadow: 0 22px 52px rgb(31 41 55 / .11), 0 4px 12px rgb(var(--color-leaf) / .05);
-}
-
-.news-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgb(var(--color-leaf) / .5) transparent;
-}
-
-.news-scroll::-webkit-scrollbar {
-  height: 5px;
-}
-
-.news-scroll::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: rgb(var(--color-leaf) / .5);
 }
 
 .portal-photo {

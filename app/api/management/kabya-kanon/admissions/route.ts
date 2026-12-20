@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
     .select("id, school_id, wing_id, description, category, amount, method, expense_date, created_at")
     .eq("wing_id", KABYA_KANON_WING_ID)
     .order("expense_date", { ascending: false });
-  if (expensesError) return NextResponse.json({ error: expensesError.message }, { status: 500 });
+  if (expensesError) console.error("Unable to load Kabya Kanon expenses:", expensesError);
 
   const { data: wingEnrollments, error: enrollmentsError } = await access.service.from("wing_enrollments")
     .select("id, wing_id, student_id, status")
@@ -79,6 +79,7 @@ export async function GET(request: NextRequest) {
     payments: payments ?? [],
     feeStructures: feeStructures ?? [],
     expenses: expenses ?? [],
+    ...(expensesError ? { warnings: [`Expenses could not be loaded: ${expensesError.message}`] } : {}),
     wingEnrollments: wingEnrollments ?? [],
   }, { headers: { "Cache-Control": "no-store" } });
 }

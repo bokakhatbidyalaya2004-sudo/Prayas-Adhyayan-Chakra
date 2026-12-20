@@ -1,22 +1,47 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, GraduationCap, ShieldCheck } from "lucide-react";
+import { ArrowLeft, GraduationCap, ShieldCheck, ShoppingBag } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { normalizeCustomerPhone } from "@/lib/customer-auth";
 
-type LoginMode = "student" | "staff";
+type LoginMode = "student" | "customer" | "staff";
+
+const AMAR_PATHER_ACCOUNT = "/portal?store=amar-pather";
+const PRAYAS_BOOK_RALLY_ACCOUNT = "/portal?store=prayas-book-rally";
+const PRAYAS_PUBLICATION_ACCOUNT = "/portal?store=prayas-publication";
+
+function customerDestination() {
+  const returnTo = new URLSearchParams(window.location.search).get("returnTo");
+  return returnTo === AMAR_PATHER_ACCOUNT
+    || returnTo === PRAYAS_BOOK_RALLY_ACCOUNT
+    || returnTo === PRAYAS_PUBLICATION_ACCOUNT
+    ? returnTo
+    : "/portal";
+}
 
 export default function LoginPage() {
   const router = useRouter();
   const supabase = createSupabaseBrowserClient();
+  const [signupHref, setSignupHref] = useState("/customer-signup");
   const [mode, setMode] = useState<LoginMode>("student");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [dob, setDob] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (customerDestination() === AMAR_PATHER_ACCOUNT) {
+      setSignupHref("/customer-signup?returnTo=%2Fportal%3Fstore%3Damar-pather");
+    } else if (customerDestination() === PRAYAS_BOOK_RALLY_ACCOUNT) {
+      setSignupHref("/customer-signup?returnTo=%2Fportal%3Fstore%3Dprayas-book-rally");
+    } else if (customerDestination() === PRAYAS_PUBLICATION_ACCOUNT) {
+      setSignupHref("/customer-signup?returnTo=%2Fportal%3Fstore%3Dprayas-publication");
+    }
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,6 +74,38 @@ export default function LoginPage() {
         setBusy(false);
         return;
       }
+    } else if (mode === "customer") {
+      const value = identifier.trim();
+      const phone = value.includes("@") ? null : normalizeCustomerPhone(value);
+      if (!value.includes("@") && !phone) {
+        setMessage("Enter a valid phone number or use your registered email.");
+        setBusy(false);
+        return;
+      }
+      const response = await fetch("/api/customer-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: phone ?? value.toLowerCase(), dob }),
+      });
+      const result = await response.json() as {
+        error?: string;
+        accessToken?: string;
+        refreshToken?: string;
+      };
+      if (!response.ok || !result.accessToken || !result.refreshToken) {
+        setMessage(result.error ?? "Customer sign-in failed. Check your phone/email and date of birth, then try again.");
+        setBusy(false);
+        return;
+      }
+      const { error } = await supabase.auth.setSession({
+        access_token: result.accessToken,
+        refresh_token: result.refreshToken,
+      });
+      if (error) {
+        setMessage("Could not establish the customer session. Try again.");
+        setBusy(false);
+        return;
+      }
     } else {
       const value = identifier.trim();
       const credentials = value.includes("@")
@@ -57,7 +114,7 @@ export default function LoginPage() {
       const { error } = await supabase.auth.signInWithPassword(credentials);
       if (error) {
         const phoneLoginDisabled = !value.includes("@")
-          && /phone.*(login|auth|provider).*(disabled)|phone (login|auth|provider) is disabled/i.test(error.message);
+          && /phone.*disabled|disabled.*phone/i.test(error.message);
         setMessage(phoneLoginDisabled
           ? `${error.message} Use your registered teacher email for now. To enable phone sign-in, a Supabase administrator must enable Authentication → Sign In / Providers → Phone.`
           : error.message);
@@ -94,13 +151,23 @@ export default function LoginPage() {
       setBusy(false);
       return;
     }
-    if (mode === "staff" && profile.role === "student") {
+    if (mode === "customer" && profile.role !== "customer") {
       await supabase.auth.signOut();
-      setMessage("Use the student sign-in option for this account.");
+      setMessage("This account is not set up as a customer account.");
       setBusy(false);
       return;
     }
-    router.replace(mode === "staff" && profile.must_change_password ? "/portal/change-password" : "/portal");
+    if (mode === "staff" && ["student", "customer"].includes(profile.role)) {
+      await supabase.auth.signOut();
+      setMessage(profile.role === "customer"
+        ? "Use the customer sign-in option for this account."
+        : "Use the student sign-in option for this account.");
+      setBusy(false);
+      return;
+    }
+    router.replace(mode === "staff" && profile.must_change_password
+      ? "/portal/change-password"
+      : mode === "customer" ? customerDestination() : "/portal");
   }
 
   return (
@@ -118,14 +185,15 @@ export default function LoginPage() {
               <p className="text-xs font-bold uppercase tracking-[.2em] text-leaf">PACB account</p>
               <h1 className="mt-2 text-3xl font-bold text-ink">Sign in</h1>
               <p className="mt-2 text-sm leading-6 text-ink/60">
-                Private student, teacher, school, wing, and organization workspaces.
+                Access your customer, student, teacher, and administrator workspace.
               </p>
             </div>
           </div>
 
-          <div className="mt-7 grid grid-cols-2 rounded-full bg-[#fff5f6] p-1">
+          <div className="mt-7 grid grid-cols-3 rounded-full bg-[#fff5f6] p-1">
             {([
               ["student", "Student"],
+              ["customer", "Customer"],
               ["staff", "Teacher / Admin"],
             ] as const).map(([value, label]) => (
               <button
@@ -136,7 +204,7 @@ export default function LoginPage() {
                   setMessage("");
                 }}
                 aria-pressed={mode === value}
-                className={`rounded-full px-3 py-3 text-sm font-bold ${
+                className={`rounded-full px-2 py-3 text-xs font-bold sm:text-sm ${
                   mode === value ? "bg-leaf text-white" : "text-ink/65"
                 }`}
               >
@@ -147,7 +215,7 @@ export default function LoginPage() {
 
           <form onSubmit={submit} className="mt-6 space-y-4">
             <label className="block text-sm font-semibold text-ink">
-              {mode === "student" ? "Student ID or registered phone" : "Email or phone"}
+              {mode === "student" ? "Student ID or registered phone" : mode === "customer" ? "Phone number or email" : "Email or phone"}
               <input
                 required
                 autoComplete="username"
@@ -156,10 +224,10 @@ export default function LoginPage() {
                 className="mt-2 w-full rounded-xl border border-ink/15 px-4 py-3 outline-none focus:border-leaf"
               />
             </label>
-            {mode === "student" ? (
+            {mode === "student" || mode === "customer" ? (
               <>
                 <label className="block text-sm font-semibold text-ink">
-                  Date of birth
+                  {mode === "customer" ? "Date of birth (password)" : "Date of birth"}
                   <input
                     required
                     type="date"
@@ -168,9 +236,9 @@ export default function LoginPage() {
                     className="mt-2 w-full rounded-xl border border-ink/15 px-4 py-3 outline-none focus:border-leaf"
                   />
                 </label>
-                <p className="text-xs leading-5 text-ink/55">
-                  Sign in with your Student ID or registered phone number and your date of birth.
-                </p>
+                <p className="text-xs leading-5 text-ink/55">{mode === "customer"
+                  ? "Sign in with the phone number or optional email you registered and your date of birth in YYYY-MM-DD format."
+                  : "Sign in with your Student ID or registered phone number and your date of birth."}</p>
               </>
             ) : (
               <>
@@ -192,15 +260,15 @@ export default function LoginPage() {
             )}
             {message && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{message}</p>}
             <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-full bg-leaf px-6 py-3.5 font-bold text-white hover:bg-red-700 disabled:opacity-50">
-              <GraduationCap size={18} aria-hidden="true" />
+              {mode === "customer" ? <ShoppingBag size={18} aria-hidden="true" /> : <GraduationCap size={18} aria-hidden="true" />}
               {busy ? "Verifying…" : "Continue securely"}
             </button>
           </form>
           <p className="mt-5 text-xs leading-5 text-ink/50">
-            Student, teacher, and admin accounts are created by PACB administrators. Customers can register separately.
+            Student, teacher, and administrator accounts are created by PACB administrators.
           </p>
           <p className="mt-4 text-sm text-ink/60">
-            Shopping with a PACB initiative? <Link href="/customer-signup" className="font-bold text-leaf hover:underline">Create a customer account</Link>
+            Shopping with a PACB initiative? <Link href={signupHref} className="font-bold text-leaf hover:underline">Create a customer account</Link>
           </p>
         </section>
       </div>

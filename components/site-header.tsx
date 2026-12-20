@@ -36,7 +36,7 @@ const publicNavigation: NavigationItem[] = [
   { label: "Home", href: "/#home", Icon: Home },
   { label: "Schools", href: "/#schools", Icon: School },
   { label: "Wings", href: "/#wings", Icon: Layers3 },
-  { label: "E-commerce", href: "/#initiatives", Icon: ShoppingBag },
+  { label: "Shop Assam", href: "/amar-pather", Icon: ShoppingBag },
   { label: "About us", href: "/#about", Icon: Info },
 ];
 

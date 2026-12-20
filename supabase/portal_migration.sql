@@ -578,15 +578,16 @@ as $$
 declare
   role_name text;
   school_scope text;
+  wing_scope text;
   payment_row public.payments%rowtype;
   invoice_due numeric(12,2);
   approved_total numeric(12,2);
 begin
-  select role, school_id into role_name, school_scope
+  select role, school_id, wing_id into role_name, school_scope, wing_scope
     from public.profiles
     where id = (select auth.uid()) and active;
-  if role_name is null or role_name not in ('superadmin', 'school_admin') then
-    raise exception 'Not authorized to review school payments';
+  if role_name is null or role_name not in ('superadmin', 'school_admin', 'wing_admin') then
+    raise exception 'Not authorized to review student payments';
   end if;
   if p_decision is null or p_decision not in ('approved', 'declined') then
     raise exception 'Decision must be approved or declined';
@@ -599,8 +600,11 @@ begin
   if not found or payment_row.status <> 'pending' then
     raise exception 'Payment is not pending review';
   end if;
-  if role_name = 'school_admin' and payment_row.school_id <> school_scope then
+  if role_name = 'school_admin' and payment_row.school_id is distinct from school_scope then
     raise exception 'School scope denied';
+  end if;
+  if role_name = 'wing_admin' and payment_row.wing_id is distinct from wing_scope then
+    raise exception 'Wing scope denied';
   end if;
 
   if p_decision = 'approved' and payment_row.invoice_id is not null then
@@ -886,6 +890,7 @@ grant select on public.class_sections, public.students, public.staff, public.sta
 grant insert, update, delete on public.class_sections, public.subjects, public.timetable_slots,
   public.attendance, public.fee_structures, public.fee_breakdowns, public.student_invoices,
   public.payments, public.expenses, public.school_notifications, public.ecommerce_orders to authenticated;
+grant select, insert, update, delete on public.expenses to service_role;
 grant insert, update, delete on public.staff to authenticated;
 grant insert, update, delete on public.wing_enrollments to authenticated;
 revoke update, delete on public.payments from authenticated;

@@ -4,7 +4,12 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
-export default async function PortalPage() {
+export default async function PortalPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ store?: string }>;
+}) {
+  const { store } = await searchParams;
   const supabase = await createSupabaseServerClient();
   if (!supabase) redirect("/login");
 
@@ -25,5 +30,15 @@ export default async function PortalPage() {
     redirect("/login");
   }
 
-  return <RoleDashboard profile={profile} email={userData.user.email ?? userData.user.phone ?? ""} />;
+  const accountLabel = profile.role === "customer"
+    ? String(userData.user.user_metadata.full_name ?? "Customer")
+    : userData.user.email ?? userData.user.phone ?? "";
+  const customerStore = profile.role === "customer" && store === "amar-pather"
+    ? "amar-pather"
+    : profile.role === "customer" && store === "prayas-book-rally"
+      ? "prayas-book-rally"
+      : profile.role === "customer" && store === "prayas-publication"
+        ? "prayas-publication"
+        : undefined;
+  return <RoleDashboard profile={profile} email={accountLabel} customerStore={customerStore} />;
 }

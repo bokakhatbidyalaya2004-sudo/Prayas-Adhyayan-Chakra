@@ -172,12 +172,13 @@ export const portals: Portal[] = [
   },
   {
     slug: "amar-pathar",
-    name: "Amar Pathar",
+    name: "Amar Pather",
     type: "initiative",
-    description: "Community, arts, and cultural preservation initiatives.",
+    description: "An online marketplace for locally made and grown products from Assam.",
     image: "/images/AAMAR POTHAR/AAMARPOTHAR.jpeg",
+    imageFit: "contain",
     detail:
-      "Amar Pathar brings community activity, arts, and cultural preservation together through locally grounded initiatives.",
+      "Amar Pather brings Assam's handloom, food, tea, and handicrafts to more people while supporting local makers and growers.",
   },
   {
     slug: "prayas-book-rally",
@@ -185,6 +186,7 @@ export const portals: Portal[] = [
     type: "initiative",
     description: "A campaign promoting progressive literature and reading culture.",
     image: "/images/Prayas/PRAYAS BOOK RALLY.jpeg",
+    imageFit: "contain",
     detail:
       "The Prayas Book Rally promotes progressive literature and a shared reading culture, bringing books and readers into community spaces.",
   },
@@ -195,6 +197,7 @@ export const portals: Portal[] = [
     description:
       "In-house publication work supporting writers and public dialogue.",
     image: "/images/Prayas/logo.jpg",
+    imageFit: "contain",
     detail:
       "PACB's in-house publications support writers and invite public dialogue around education, society, literature, and culture.",
   },

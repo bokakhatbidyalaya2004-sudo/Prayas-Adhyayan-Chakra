@@ -5,6 +5,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
+  ArrowRight,
   Banknote,
   Bell,
   Building2,
@@ -22,9 +23,12 @@ import {
   LogOut,
   Network,
   Newspaper,
+  PackageCheck,
   ShieldCheck,
+  ShoppingBag,
   Trash2,
   Trophy,
+  UserRound,
   Users,
   WalletCards,
   X,
@@ -40,6 +44,13 @@ import { SangeetKalaAdminDashboard } from "@/components/sangeet-kala-admin-dashb
 import { SangeetKalaStudentTimetable } from "@/components/sangeet-timetable";
 import { KabyaKanonAdminDashboard } from "@/components/kabya-kanon-admin-dashboard";
 import { KabyaKanonStudentTimetable } from "@/components/kabya-kanon-timetable";
+import { AmarPatherAdmin } from "@/components/amar-pather-admin";
+import { AMAR_PATHER_WING_ID } from "@/lib/amar-pather";
+import { PrayasBookRallyAdmin } from "@/components/prayas-book-rally-admin";
+import { PRAYAS_BOOK_RALLY_WING_ID } from "@/lib/prayas-book-rally";
+import { PrayasBookRallyCustomerAccount } from "@/components/prayas-book-rally-customer-account";
+import { PRAYAS_PUBLICATION_WING_ID } from "@/lib/prayas-publication";
+import { PrayasPublicationCustomerAccount } from "@/components/prayas-publication-customer-account";
 import {
   MONTHLY_FEE_DUE_DAY,
   academicStartYearForDate,
@@ -612,7 +623,15 @@ function FormSelect({
   );
 }
 
-export function RoleDashboard({ profile, email }: { profile: Profile; email: string }) {
+export function RoleDashboard({
+  profile,
+  email,
+  customerStore,
+}: {
+  profile: Profile;
+  email: string;
+  customerStore?: "amar-pather" | "prayas-book-rally" | "prayas-publication";
+}) {
   const supabase = createSupabaseBrowserClient();
   const [allData, setAllData] = useState<DashboardData>(emptyData);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -835,7 +854,25 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
         ? Promise.resolve({ data: [], error: null })
         : fetchAllPages((from, to) => supabase.from("fee_structures").select("id, school_id, wing_id, class_name, fee_name, fee_type, amount, annual_fee_amount, academic_year, active").order("academic_year", { ascending: false }).order("id").range(from, to))],
       ["feeBreakdowns", fetchAllPages((from, to) => supabase.from("fee_breakdowns").select("id, fee_structure_id, label, amount, due_month, due_day").order("due_month").order("id").range(from, to))],
-      ["orders", supabase.from("ecommerce_orders").select("id, wing_id, customer_id, order_number, total_amount, payment_status, order_status, created_at").order("created_at", { ascending: false }).limit(500)],
+      ["orders", profile.role === "customer"
+        ? supabase.from("ecommerce_orders")
+          .select(customerStore === "prayas-book-rally"
+            ? "id, wing_id, customer_id, order_number, total_amount, payment_status, order_status, created_at"
+            : customerStore === "prayas-publication"
+              ? "id, wing_id, customer_id, order_number, total_amount, payment_status, order_status, created_at, items:prayas_publication_order_items(id, book_name, author_name, quantity, unit_price, line_total)"
+              : "id, wing_id, customer_id, order_number, total_amount, payment_status, order_status, created_at, ecommerce_order_items(id, product_name, quantity, unit_price, line_total, product:amar_pather_products(image_url))")
+          .eq("customer_id", profile.id)
+          .eq("wing_id", customerStore === "prayas-book-rally"
+            ? PRAYAS_BOOK_RALLY_WING_ID
+            : customerStore === "prayas-publication"
+              ? PRAYAS_PUBLICATION_WING_ID
+              : AMAR_PATHER_WING_ID)
+          .order("created_at", { ascending: false })
+          .limit(500)
+        : supabase.from("ecommerce_orders")
+          .select("id, wing_id, customer_id, order_number, total_amount, payment_status, order_status, created_at")
+          .order("created_at", { ascending: false })
+          .limit(500)],
       ["wingEnrollments", supabase.from("wing_enrollments").select("id, wing_id, student_id, status").limit(1000)],
       ["attendance", supabase.from("attendance").select("id, school_id, student_id, timetable_slot_id, attendance_date, status, marked_by").order("attendance_date", { ascending: false }).limit(500)],
     ];
@@ -897,6 +934,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             feeStructures?: Row[];
             expenses?: Row[];
             wingEnrollments?: Row[];
+            warnings?: string[];
             error?: string;
           };
           if (!response.ok) {
@@ -908,6 +946,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
             nextData.feeStructures = result.feeStructures ?? [];
             nextData.expenses = result.expenses ?? [];
             nextData.wingEnrollments = result.wingEnrollments ?? [];
+            errors.push(...(result.warnings ?? []));
           }
         } catch (requestError) {
           errors.push(requestError instanceof Error ? requestError.message : "Kabya Kanon records could not be loaded.");
@@ -995,7 +1034,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       }
     }
     setLoading(false);
-  }, [profile.role, profile.school_id, profile.wing_id, selectedSchoolId, supabase]);
+  }, [customerStore, profile.id, profile.role, profile.school_id, profile.wing_id, selectedSchoolId, supabase]);
 
   useEffect(() => {
     void refresh();
@@ -2331,6 +2370,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
   const isSangeetStudent = profile.role === "student" && profile.wing_id === SANGEET_WING_ID;
   const isKabyaKanonStudent = profile.role === "student" && profile.wing_id === KABYA_KANON_WING_ID;
   const isSuperadminWingsView = isSuperadmin && superadminSection === "wings";
+  const isSuperadminAmarPatherView = isSuperadmin && superadminSection === "amar-pather";
   const isSchoolManager = isSchoolAdmin || isSuperadmin;
   const adminSectionVisible = (superadminPage: string, schoolAdminPage: string) => (
     isSuperadmin
@@ -3034,7 +3074,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
       setMessageIsError(true);
       return;
     }
-    window.location.assign("/");
+    window.location.assign(profile.role === "customer" ? "/amar-pather" : "/");
   }
 
   if (isChitrakalaWingAdmin) {
@@ -3139,6 +3179,199 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
     );
   }
 
+  if (profile.role === "commerce_admin" && profile.wing_id === AMAR_PATHER_WING_ID) {
+    return (
+      <main className="min-h-screen bg-[#f7f5ef] px-5 py-8 text-[#24352b] sm:py-12">
+        <div className="mx-auto max-w-7xl">
+          <AmarPatherAdmin />
+        </div>
+      </main>
+    );
+  }
+
+  if (profile.role === "commerce_admin" && profile.wing_id === PRAYAS_BOOK_RALLY_WING_ID) {
+    return (
+      <main className="min-h-screen bg-[#f7f3e8] px-5 py-8 text-[#252b25] sm:py-12">
+        <div className="mx-auto max-w-7xl">
+          <PrayasBookRallyAdmin />
+        </div>
+      </main>
+    );
+  }
+
+  if (profile.role === "commerce_admin" && profile.wing_id === PRAYAS_PUBLICATION_WING_ID) {
+    return (
+      <main className="min-h-screen bg-[#f7f3e8] px-5 py-8 text-[#252b25] sm:py-12">
+        <div className="mx-auto max-w-7xl">
+          <PrayasBookRallyAdmin publication />
+        </div>
+      </main>
+    );
+  }
+
+  if (profile.role === "customer" && customerStore === "prayas-book-rally") {
+    return <PrayasBookRallyCustomerAccount name={email} orders={data.orders} />;
+  }
+
+  if (profile.role === "customer" && customerStore === "prayas-publication") {
+    return <PrayasPublicationCustomerAccount name={email} orders={data.orders} />;
+  }
+
+  if (profile.role === "customer") {
+    const activeOrders = data.orders.filter((order) =>
+      ["placed", "processing", "shipped"].includes(String(value(order, "order_status"))),
+    );
+    const completedOrders = data.orders.filter((order) => value(order, "order_status") === "complete");
+
+    return (
+      <main className="min-h-screen bg-[#f7f5ef] text-[#24352b]">
+        <header className="sticky top-0 z-30 border-b border-[#294538]/10 bg-[#f7f5ef]/95 backdrop-blur">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 sm:px-5">
+            <Link href="/amar-pather" className="flex shrink-0 items-center gap-3" aria-label="Amar Pather shop">
+              <Image
+                src="/images/AAMAR POTHAR/AAMARPOTHAR.jpeg"
+                alt="Amar Pather logo"
+                width={36}
+                height={36}
+                className="h-9 w-9 rounded-lg object-cover"
+              />
+              <span>
+                <span className="block text-sm font-extrabold tracking-tight">AMAR PATHER</span>
+                <span className="block text-[9px] font-bold uppercase tracking-[.2em] text-[#55705c]">Made in Assam</span>
+              </span>
+            </Link>
+            <nav className="hidden items-center gap-7 text-sm font-semibold md:flex" aria-label="Account navigation">
+              <Link href="/amar-pather" className="hover:text-[#a2622f]">Shop</Link>
+              <a href="#orders" className="hover:text-[#a2622f]">My orders</a>
+              <Link href="/amar-pather#story" className="hover:text-[#a2622f]">Our story</Link>
+            </nav>
+            <div className="flex items-center gap-2 sm:gap-4">
+              <div className="flex items-center gap-2 rounded-full border border-[#294538]/10 bg-white px-3 py-2 text-sm font-semibold">
+                <UserRound size={17} className="text-[#55705c]" aria-hidden="true" />
+                <span className="hidden max-w-36 truncate md:inline">{email || "My account"}</span>
+              </div>
+              <button onClick={signOut} aria-label="Sign out" className="inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm font-bold text-[#55705c] hover:bg-[#e8ede3]">
+                <LogOut size={17} aria-hidden="true" /><span className="hidden sm:inline">Sign out</span>
+              </button>
+            </div>
+          </div>
+          <nav className="flex gap-1 overflow-x-auto border-t border-[#294538]/10 px-4 py-1 text-xs font-semibold md:hidden" aria-label="Mobile account navigation">
+            <Link href="/amar-pather" className="shrink-0 rounded-full px-3 py-1.5 hover:bg-[#e8ede3]">Shop</Link>
+            <a href="#orders" className="shrink-0 rounded-full px-3 py-1.5 hover:bg-[#e8ede3]">My orders</a>
+            <Link href="/amar-pather#story" className="shrink-0 rounded-full px-3 py-1.5 hover:bg-[#e8ede3]">Our story</Link>
+          </nav>
+        </header>
+
+        <div className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:space-y-6 sm:px-5 sm:py-8">
+          <section className="overflow-hidden rounded-2xl bg-[#214a39] px-5 py-5 text-white sm:px-7 sm:py-7">
+            <p className="text-[10px] font-bold uppercase tracking-[.18em] text-[#f4d791]">Your Amar Pather</p>
+            <div className="mt-2 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+              <div>
+                <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Welcome back, {email || "there"}.</h1>
+                <p className="mt-1 max-w-xl text-sm leading-5 text-white/75">Your orders and local Assam finds, all in one place.</p>
+              </div>
+              <Link href="/amar-pather" className="inline-flex w-fit items-center gap-2 rounded-full bg-[#edc978] px-4 py-2.5 text-sm font-bold text-[#24352b] hover:bg-[#f5daa0]">
+                Continue shopping <ArrowRight size={17} aria-hidden="true" />
+              </Link>
+            </div>
+          </section>
+
+          <section className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="Order summary">
+            {[
+              { label: "Total orders", count: data.orders.length, icon: ShoppingBag },
+              { label: "In progress", count: activeOrders.length, icon: PackageCheck },
+              { label: "Completed", count: completedOrders.length, icon: Check },
+            ].map(({ label, count, icon: Icon }) => (
+              <article key={label} className="flex min-w-0 flex-col items-start gap-1 rounded-xl border border-[#294538]/10 bg-white p-2 shadow-[0_8px_24px_rgba(36,53,43,.04)] sm:flex-row sm:items-center sm:gap-3 sm:p-3">
+                <span className="hidden h-9 w-9 place-items-center rounded-lg bg-[#e8ede3] text-[#31553f] sm:grid"><Icon size={18} aria-hidden="true" /></span>
+                <div><p className="text-[10px] font-semibold leading-tight text-[#667468] sm:text-xs">{label}</p><p className="text-lg font-extrabold sm:text-xl">{count}</p></div>
+              </article>
+            ))}
+          </section>
+
+          <section id="orders" className="scroll-mt-24 rounded-2xl border border-[#294538]/10 bg-white p-4 shadow-[0_8px_24px_rgba(36,53,43,.04)] sm:p-5">
+            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#a2622f]">Order history</p>
+                <h2 className="mt-1 text-xl font-extrabold sm:text-2xl">My orders</h2>
+              </div>
+              <Link href="/amar-pather" className="inline-flex items-center gap-1.5 text-xs font-bold text-[#31553f] hover:text-[#a2622f] sm:text-sm">
+                Browse products <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            </div>
+            {loading ? (
+              <p className="mt-4 rounded-xl bg-[#f7f5ef] px-4 py-5 text-center text-sm text-[#667468]">Loading your orders…</p>
+            ) : data.orders.length ? (
+              <div className="mt-4 space-y-2">
+                {data.orders.map((order) => {
+                  const orderStatus = String(value(order, "order_status") || "placed");
+                  const paymentStatus = String(value(order, "payment_status") || "pending");
+                  const items = Array.isArray(order.ecommerce_order_items)
+                    ? order.ecommerce_order_items.filter((item): item is Row =>
+                      typeof item === "object" && item !== null && !Array.isArray(item),
+                    )
+                    : [];
+                  return (
+                    <article key={value(order, "id")} className="rounded-xl border border-[#294538]/10 bg-[#fdfcf9] p-3 sm:p-4">
+                      <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-center">
+                        <div>
+                          <p className="text-sm font-bold">{value(order, "order_number")}</p>
+                          <p className="mt-0.5 text-xs text-[#778278]">Placed {textDate(String(value(order, "created_at")))}</p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className="rounded-full bg-[#e8ede3] px-2.5 py-0.5 text-[10px] font-bold capitalize text-[#31553f]">{orderStatus}</span>
+                          <span className="rounded-full bg-[#f4ead5] px-2.5 py-0.5 text-[10px] font-bold capitalize text-[#785c2b]">Payment {paymentStatus}</span>
+                        </div>
+                        <strong className="text-base">{money(value(order, "total_amount"))}</strong>
+                      </div>
+                      {items.length > 0 && (
+                        <div className="mt-3 grid gap-2 border-t border-[#294538]/10 pt-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={`Items in order ${value(order, "order_number")}`}>
+                          {items.map((item) => {
+                            const productName = value(item, "product_name") || "Product";
+                            const imageUrl = value(objectValue(item.product), "image_url");
+                            return (
+                              <div key={value(item, "id")} className="flex min-w-0 items-center gap-2 rounded-lg bg-white p-2">
+                                <div className="relative grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-md bg-[#e8ede3] text-[#55705c]">
+                                  {imageUrl ? (
+                                    <Image src={imageUrl} alt={productName} fill unoptimized sizes="48px" className="object-cover" />
+                                  ) : (
+                                    <ShoppingBag size={18} aria-hidden="true" />
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-bold">{productName}</p>
+                                  <p className="mt-0.5 text-[11px] text-[#778278]">Qty {value(item, "quantity")} · {money(value(item, "unit_price"))} each</p>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mt-4 rounded-xl bg-[#f7f5ef] px-4 py-6 text-center">
+                <ShoppingBag className="mx-auto text-[#8d9b8d]" size={26} aria-hidden="true" />
+                <h3 className="mt-2 text-sm font-bold">Your first order starts here</h3>
+                <p className="mt-1 text-xs text-[#778278]">Explore locally made products from across Assam.</p>
+                <Link href="/amar-pather" className="mt-3 inline-flex items-center gap-2 rounded-full bg-[#224b3a] px-4 py-2 text-xs font-bold text-white hover:bg-[#183b2c]">
+                  Shop now <ArrowRight size={16} aria-hidden="true" />
+                </Link>
+              </div>
+            )}
+          </section>
+        </div>
+
+        <footer className="border-t border-[#294538]/10 bg-white px-5 py-4 text-center text-xs text-[#667468]">
+          <Link href="/amar-pather" className="font-extrabold text-[#31553f] hover:text-[#a2622f]">AMAR PATHER</Link>
+          <span className="mx-2">·</span>Rooted in Assam, made for you.
+        </footer>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[#ffffff]">
       {!isSuperadmin && !isSchoolAdmin && <header className="border-b border-ink/10 bg-white">
@@ -3196,6 +3429,7 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
                     { id: "fee-setup", label: "Fee setup", icon: WalletCards },
                     { id: "wings", label: "Wings", icon: Network },
                     { id: "e-commerce", label: "E-commerce", icon: CircleDollarSign },
+                    { id: "amar-pather", label: "Amar Pather", icon: ShoppingBag },
                     { id: "news", label: "News", icon: Newspaper },
                     { id: "admissions", label: "Transactions", icon: ClipboardList },
                     { id: "schools", label: "School operations", icon: Building2 },
@@ -3352,13 +3586,14 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               </div>
               <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#f1dfe2] pb-5">
                 <div>
-                  {!isSuperadminWingsView && <p className="text-xs font-bold uppercase tracking-[.18em] text-[#DC2626]">Organization management</p>}
+                  {!isSuperadminWingsView && <p className="text-xs font-bold uppercase tracking-[.18em] text-[#DC2626]">{isSuperadminAmarPatherView ? "Store administration" : "Organization management"}</p>}
                   <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-                    {{ overview: "Dashboards", students: "Students", admissions: "Transactions", schools: "School operations", admins: "Admins", "fee-setup": "Fee setup", wings: "Wings", "e-commerce": "E-commerce", news: "News" }[superadminSection]}
+                    {{ overview: "Dashboards", students: "Students", admissions: "Transactions", schools: "School operations", admins: "Admins", "fee-setup": "Fee setup", wings: "Wings", "e-commerce": "E-commerce", "amar-pather": "Amar Pather Admin", news: "News" }[superadminSection]}
                   </h1>
                   {!isSuperadminWingsView && <p className="mt-2 text-sm text-[#6b7280]">
-                    {selectedSchoolId ? schoolsById.get(selectedSchoolId) ?? "Selected school" : "All schools"}
-                    {" · "}wing and commerce activity remains separately scoped
+                    {isSuperadminAmarPatherView
+                      ? "Manage Amar Pather products, orders, payments, and store settings."
+                      : <>{selectedSchoolId ? schoolsById.get(selectedSchoolId) ?? "Selected school" : "All schools"}{" · "}wing and commerce activity remains separately scoped</>}
                   </p>}
                 </div>
                 {!isSuperadminWingsView && <div className="flex items-center gap-2 rounded-full border border-red-100 bg-white px-3.5 py-2 text-xs font-semibold text-[#DC2626] shadow-sm">
@@ -3367,8 +3602,10 @@ export function RoleDashboard({ profile, email }: { profile: Profile; email: str
               </div>
               </>
             )}
-        {(!isSuperadminWingsView || messageIsError) && <ActionMessage error={messageIsError}>{message}</ActionMessage>}
-        {loading ? (
+        {!(isSuperadminAmarPatherView) && (!isSuperadminWingsView || messageIsError) && <ActionMessage error={messageIsError}>{message}</ActionMessage>}
+        {isSuperadminAmarPatherView ? (
+          <AmarPatherAdmin />
+        ) : loading ? (
           <p className="mt-10 text-sm text-ink/60">Loading your authorized records…</p>
         ) : (
           <div className="mt-7 space-y-6">

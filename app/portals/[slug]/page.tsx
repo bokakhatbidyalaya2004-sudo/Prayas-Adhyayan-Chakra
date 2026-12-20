@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Palette } from "lucide-react";
 import { portals, type Portal } from "@/lib/portals";
 import { ExpandableText } from "@/components/expandable-text";
@@ -250,6 +250,9 @@ export default async function PortalPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  if (slug === "amar-pathar") redirect("/amar-pather");
+  if (slug === "prayas-book-rally") redirect("/prayas-book-rally");
+  if (slug === "publications") redirect("/prayas-publication");
   const portal = portals.find((item) => item.slug === slug);
   if (!portal) notFound();
   if (portal.type === "school") return <SchoolPortal portal={portal} />;

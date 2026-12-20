@@ -69,7 +69,7 @@ export function KabyaKanonAdminDashboard({
   onSignOut: () => void | Promise<void>;
 }) {
   const [activeSection, setActiveSection] = useState("overview");
-  const [studentFilters, setStudentFilters] = useState({ studentId: "", name: "", className: "", phone: "", status: "" });
+  const [studentFilters, setStudentFilters] = useState({ studentId: "", name: "", dateOfBirth: "", className: "", phone: "", status: "" });
   const [paymentFilters, setPaymentFilters] = useState({ studentId: "", name: "", className: "", amount: "", method: "", date: "", status: "" });
   const sections = [
     { id: "overview", label: "Dashboard", icon: LayoutDashboard },
@@ -87,9 +87,11 @@ export function KabyaKanonAdminDashboard({
     const admission = applications.find((item) => field(item, "id") === admissionId);
     return !admissionId || field(admission ?? {}, "status") === "approved";
   });
+  const visibleApplications = applications.filter((application) => field(application, "status") !== "approved");
   const studentRows = useMemo(() => approvedStudents.filter((student) => (
     field(student, "student_code").toLowerCase().includes(studentFilters.studentId.toLowerCase())
     && field(student, "full_name").toLowerCase().includes(studentFilters.name.toLowerCase())
+    && dateLabel(field(student, "date_of_birth")).toLowerCase().includes(studentFilters.dateOfBirth.toLowerCase())
     && field(student, "class_name").toLowerCase().includes(studentFilters.className.toLowerCase())
     && field(student, "phone").toLowerCase().includes(studentFilters.phone.toLowerCase())
     && field(student, "status").toLowerCase().includes(studentFilters.status.toLowerCase())
@@ -138,15 +140,15 @@ export function KabyaKanonAdminDashboard({
           </div></Panel>}
 
           {activeSection === "applications" && <Panel><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold text-ink">Applications</h2>{refreshButton}</div>
-            {applications.length ? <div className="space-y-3">{applications.map((application) => <article key={field(application, "id")} className="rounded-2xl border border-ink/10 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold text-ink">{field(application, "applicant_name")}</h3><p className="mt-1 text-sm text-ink/65">{field(application, "requested_class")} · {field(application, "phone")}</p><p className="mt-1 text-xs text-ink/55">{field(application, "email")} · DOB {dateLabel(field(application, "date_of_birth"))} · Applied {dateLabel(field(application, "created_at"))}</p></div><span className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${field(application, "status") === "declined" ? "bg-red-50 text-red-700" : field(application, "status") === "approved" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>{field(application, "status")}</span></div>
+            {visibleApplications.length ? <div className="space-y-3">{visibleApplications.map((application) => <article key={field(application, "id")} className="rounded-2xl border border-ink/10 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold text-ink">{field(application, "applicant_name")}</h3><p className="mt-1 text-sm text-ink/65">{field(application, "requested_class")} · {field(application, "phone")}</p><p className="mt-1 text-xs text-ink/55">{field(application, "email")} · DOB {dateLabel(field(application, "date_of_birth"))} · Applied {dateLabel(field(application, "created_at"))}</p></div><span className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${field(application, "status") === "declined" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-800"}`}>{field(application, "status")}</span></div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-ink/10 pt-3 text-sm"><p className="text-ink/65">No admission fee is collected.</p>{field(application, "status") === "pending" && <div className="flex gap-2"><button type="button" disabled={busy} onClick={() => void onAdmissionDecision(field(application, "id"), "approved")} className="rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Approve and create account</button><button type="button" disabled={busy} onClick={() => void onAdmissionDecision(field(application, "id"), "declined")} className="rounded-full border border-red-200 px-4 py-2 text-xs font-bold text-red-800 disabled:opacity-50">Decline</button></div>}</div>
             </article>)}</div> : <p className="text-sm text-ink/55">No applications have been submitted.</p>}
           </Panel>}
 
           {activeSection === "students" && <Panel><h2 className="mb-5 text-xl font-bold text-ink">Approved students</h2>
-            {approvedStudents.length ? <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="border-b border-ink/10 text-xs uppercase text-ink/50"><tr>
-              {([["studentId", "Student ID"], ["name", "Student"], ["className", "Course / class"], ["phone", "Phone"], ["status", "Status"]] as const).map(([key, label]) => <th key={key} className="px-3 py-3"><label className="flex items-center gap-1">{label}<Filter size={13} aria-hidden="true" /></label><input aria-label={`Filter ${label}`} value={studentFilters[key]} onChange={(event) => setStudentFilters((current) => ({ ...current, [key]: event.target.value }))} className="mt-2 w-32 rounded-md border border-ink/15 px-2 py-1 text-xs font-normal normal-case" /></th>)}
-            </tr></thead><tbody>{studentRows.map((student) => <tr key={field(student, "id")} className="border-b border-ink/5"><td className="px-3 py-3 font-semibold">{field(student, "student_code") || "—"}</td><td className="px-3 py-3">{field(student, "full_name") || "—"}</td><td className="px-3 py-3">{field(student, "class_name") || "—"}</td><td className="px-3 py-3">{field(student, "phone") || "—"}</td><td className="px-3 py-3 capitalize">{field(student, "status") || "active"}</td></tr>)}</tbody></table></div> : <p className="text-sm text-ink/55">No approved Kabya Kanon students yet.</p>}
+            {approvedStudents.length ? <div className="overflow-x-auto"><table className="w-full min-w-[950px] text-left text-sm"><thead className="border-b border-ink/10 text-xs uppercase text-ink/50"><tr>
+              {([["studentId", "Student ID"], ["name", "Student"], ["dateOfBirth", "Date of birth"], ["className", "Course / class"], ["phone", "Phone"], ["status", "Status"]] as const).map(([key, label]) => <th key={key} className="px-3 py-3"><label className="flex items-center gap-1">{label}<Filter size={13} aria-hidden="true" /></label><input aria-label={`Filter ${label}`} value={studentFilters[key]} onChange={(event) => setStudentFilters((current) => ({ ...current, [key]: event.target.value }))} className="mt-2 w-32 rounded-md border border-ink/15 px-2 py-1 text-xs font-normal normal-case" /></th>)}
+            </tr></thead><tbody>{studentRows.map((student) => <tr key={field(student, "id")} className="border-b border-ink/5"><td className="px-3 py-3 font-semibold">{field(student, "student_code") || "—"}</td><td className="px-3 py-3">{field(student, "full_name") || "—"}</td><td className="px-3 py-3">{dateLabel(field(student, "date_of_birth"))}</td><td className="px-3 py-3">{field(student, "class_name") || "—"}</td><td className="px-3 py-3">{field(student, "phone") || "—"}</td><td className="px-3 py-3 capitalize">{field(student, "status") || "active"}</td></tr>)}</tbody></table></div> : <p className="text-sm text-ink/55">No approved Kabya Kanon students yet.</p>}
           </Panel>}
 
           {activeSection === "payments" && <Panel><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold text-ink">Fee payments</h2>{refreshButton}</div>
