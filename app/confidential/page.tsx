@@ -20,9 +20,9 @@ export default async function ConfidentialPage() {
   }
 
   const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError?.name === "AuthSessionMissingError") redirect("/admin");
+  if (userError?.name === "AuthSessionMissingError") redirect("/login");
   if (userError) throw userError;
-  if (!userData.user) redirect("/admin");
+  if (!userData.user) redirect("/login");
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")

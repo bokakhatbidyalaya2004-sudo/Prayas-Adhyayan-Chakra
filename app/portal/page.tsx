@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { RoleDashboard } from "@/components/role-dashboard";
+import { DepartmentFundDashboard } from "@/components/department-fund-dashboard";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -20,14 +21,18 @@ export default async function PortalPage({
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
-    .select("id, role, school_id, wing_id, student_id, staff_id, must_change_password, active")
+    .select("id, role, school_id, wing_id, department_id, student_id, staff_id, must_change_password, active")
     .eq("id", userData.user.id)
     .maybeSingle();
   if (profileError) throw profileError;
   if (!profile || !profile.active) redirect("/login?pending=1");
   if (profile.must_change_password) redirect("/portal/change-password");
-  if (!["student", "teacher", "school_admin", "superadmin", "wing_admin", "commerce_admin", "customer"].includes(profile.role)) {
+  if (!["student", "teacher", "school_admin", "superadmin", "wing_admin", "commerce_admin", "customer", "department_admin"].includes(profile.role)) {
     redirect("/login");
+  }
+  if (profile.role === "department_admin") {
+    if (!profile.department_id) redirect("/login?pending=1");
+    return <DepartmentFundDashboard />;
   }
 
   const accountLabel = profile.role === "customer"

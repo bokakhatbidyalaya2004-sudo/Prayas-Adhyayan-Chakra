@@ -6,8 +6,10 @@ import {
   marchAnnualFeeDueYear,
   monthlyFeeDueDate,
   monthlyLateFine,
+  schoolMonthlyFeeWindowStartYear,
   schoolCalendarDate,
 } from "@/lib/fees";
+import { schoolFeeClassForAcademicOffset } from "@/lib/school-fees";
 import { chitrakalaClassForAcademicYear } from "@/lib/chitrakala-classes";
 import { sangeetClassProgression } from "@/lib/sangeet-classes";
 import { kabyaKanonClassProgression } from "@/lib/kabya-kanon-classes";
@@ -163,7 +165,7 @@ export async function POST(request: NextRequest) {
     const yearlyMatch = /^yearly:(\d{4})-03-31$/.exec(scheduledFeeId);
     const installmentMatch = /^installment-(\d+):(\d{4})-(\d{2})$/.exec(scheduledFeeId);
 
-    if (monthlyMatch && !seniorClass) {
+    if (monthlyMatch) {
       const year = Number(monthlyMatch[1]);
       const month = Number(monthlyMatch[2]);
       const scheduledDay = Number(monthlyMatch[3]);
@@ -178,11 +180,22 @@ export async function POST(request: NextRequest) {
             ? sangeetClassProgression(className)[scheduledAcademicStartYear - currentStartYear] ?? null
             : kabyaKanonClassProgression(className)[scheduledAcademicStartYear - currentStartYear] ?? null
         : null;
+      const schoolFeeClass = student.school_id && scheduledAcademicStartYear !== null
+        ? schoolFeeClassForAcademicOffset(className, scheduledAcademicStartYear - currentStartYear)
+        : null;
+      const isSchoolStudent = Boolean(student.school_id);
+      const monthlyCycleStartYear = schoolMonthlyFeeWindowStartYear(today.year, today.month, today.day);
       const outsidePaymentWindow = isProgramStudent
         ? scheduledAcademicStartYear === null
           || scheduledAcademicStartYear < currentStartYear
           || scheduledAcademicStartYear > currentStartYear + 1
-        : startOfMonth < academicYearStart || startOfMonth >= nextAcademicYearStart;
+        : isSchoolStudent
+          ? startOfMonth < `${monthlyCycleStartYear}-03-01`
+            || startOfMonth >= `${monthlyCycleStartYear + 1}-03-01`
+          : startOfMonth < academicYearStart || startOfMonth >= nextAcademicYearStart;
+      const scheduledFeeClass = scheduledProgramClass
+        ?? schoolFeeClass
+        ?? (!isSchoolStudent && !isProgramStudent ? className : null);
       const enrollmentDate = schoolCalendarDate(new Date(student.created_at)).date;
       const enrollmentParts = enrollmentDate.split("-").map(Number);
       const enrollmentMonth = `${enrollmentParts[0]}-${String(enrollmentParts[1]).padStart(2, "0")}-01`;
@@ -190,6 +203,8 @@ export async function POST(request: NextRequest) {
         month < 1
         || month > 12
         || outsidePaymentWindow
+        || !scheduledFeeClass
+        || isSeniorSchoolClass(scheduledFeeClass)
         || startOfMonth < enrollmentMonth
         || (student.wing_id && monthlyFeeDueDate(year, month) < enrollmentDate)
         || scheduledDay !== Number(monthlyFeeDueDate(year, month).slice(-2))
@@ -197,7 +212,7 @@ export async function POST(request: NextRequest) {
       ) {
         return NextResponse.json({ error: "That monthly fee period is not currently payable." }, { status: 400 });
       }
-      if (scheduledProgramClass) feeClassName = scheduledProgramClass;
+      feeClassName = scheduledFeeClass;
       feeType = "monthly";
       dueDate = monthlyFeeDueDate(year, month);
     } else if (yearlyMatch) {
@@ -366,7 +381,17 @@ export async function POST(request: NextRequest) {
         && [CHITRAKALA_WING_ID, SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(student.wing_id)
         && invoiceStartYear !== null
         && invoiceStartYear <= currentStartYear + 1;
-      if (invoiceStartYear !== null && invoiceStartYear > currentStartYear && !allowsNextProgramYear) {
+      const monthlyCycleStartYear = schoolMonthlyFeeWindowStartYear(today.year, today.month, today.day);
+      const allowsSchoolMonthlyWindow = invoice.fee_type === "monthly"
+        && Boolean(student.school_id)
+        && invoice.due_date >= `${monthlyCycleStartYear}-03-01`
+        && invoice.due_date < `${monthlyCycleStartYear + 1}-03-01`;
+      if (
+        invoiceStartYear !== null
+        && invoiceStartYear > currentStartYear
+        && !allowsNextProgramYear
+        && !allowsSchoolMonthlyWindow
+      ) {
         return NextResponse.json({
           error: `This fee is payable when academic year ${academicYearLabel(invoiceStartYear)} begins.`,
         }, { status: 400 });

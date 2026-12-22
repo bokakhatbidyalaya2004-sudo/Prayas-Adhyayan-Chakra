@@ -44,7 +44,7 @@ alter table public.profiles
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles
   add constraint profiles_role_check check (
-    role in ('superadmin', 'school_admin', 'teacher', 'student', 'wing_admin', 'commerce_admin', 'customer')
+    role in ('superadmin', 'school_admin', 'teacher', 'student', 'wing_admin', 'commerce_admin', 'customer', 'department_admin')
   );
 
 create table if not exists public.class_sections (
@@ -374,6 +374,7 @@ create table if not exists public.school_notifications (
   school_id text not null references public.schools(id),
   title text not null,
   body text not null,
+  link_url text,
   audience text not null default 'all' check (audience in ('all', 'students', 'teachers', 'parents')),
   published boolean not null default true,
   created_by uuid not null references auth.users(id),

@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Palette } from "lucide-react";
 import { portals, type Portal } from "@/lib/portals";
 import { ExpandableText } from "@/components/expandable-text";
 import { SchoolFeeStructure } from "@/components/school-fee-structure";
+import { SchoolFeeBreakdown } from "@/components/school-fee-breakdown";
 import { SchoolNotifications } from "@/components/school-notifications";
 import { ChitrakalaAdmissionButton } from "@/components/chitrakala-admission-button";
 import { ChitrakalaAdmissionForm } from "@/components/chitrakala-admission-form";
@@ -83,6 +84,7 @@ function SchoolPortal({ portal }: { portal: Portal }) {
         ) : null}
 
         <SchoolFeeStructure schoolId={portal.slug} />
+        <SchoolFeeBreakdown schoolId={portal.slug} />
 
         {portal.leadership?.length ? (
           <section className="mt-10" aria-labelledby="school-principal">

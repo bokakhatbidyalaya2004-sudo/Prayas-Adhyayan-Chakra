@@ -8,6 +8,7 @@ export type RequestActor = {
   role: string;
   school_id: string | null;
   wing_id: string | null;
+  department_id: string | null;
   active: boolean;
 };
 
@@ -37,7 +38,7 @@ export async function getRequestActor(request: NextRequest): Promise<
 
   const { data: profile, error: profileError } = await authClient
     .from("profiles")
-    .select("id, role, school_id, wing_id, active")
+    .select("id, role, school_id, wing_id, department_id, active")
     .eq("id", userData.user.id)
     .maybeSingle();
   if (profileError) {

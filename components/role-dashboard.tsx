@@ -6,6 +6,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   Banknote,
   Bell,
   Building2,
@@ -16,6 +17,7 @@ import {
   ClipboardList,
   ClipboardCheck,
   Download,
+  FileSpreadsheet,
   Filter,
   GraduationCap,
   LayoutDashboard,
@@ -52,15 +54,22 @@ import { PrayasBookRallyCustomerAccount } from "@/components/prayas-book-rally-c
 import { PRAYAS_PUBLICATION_WING_ID } from "@/lib/prayas-publication";
 import { PrayasPublicationCustomerAccount } from "@/components/prayas-publication-customer-account";
 import {
-  MONTHLY_FEE_DUE_DAY,
   academicStartYearForDate,
   marchAnnualFeeDueDate,
   monthlyFeeDueDate,
   monthlyLateFine,
+  schoolMonthlyFeeWindowStartYear,
   schoolCalendarDate,
 } from "@/lib/fees";
+import { SCHOOL_FEE_CLASS_OPTIONS, schoolFeeClassForAcademicOffset } from "@/lib/school-fees";
 import NewsAdministration from "@/components/news-administration";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { AdmitCardManager } from "@/components/admit-card-manager";
+import { SchoolAdmitCard } from "@/components/school-admit-card";
+import { SchoolMarksheetBuilder } from "@/components/school-marksheet-builder";
+import { SchoolClassFeeBreakdownManager } from "@/components/school-class-fee-breakdown-manager";
+import { DepartmentFundManagement } from "@/components/department-fund-management";
+import { safeHttpUrl } from "@/lib/news";
 
 type Row = Record<string, unknown>;
 type Profile = {
@@ -132,7 +141,6 @@ const SCHOOL_CLASS_OPTIONS = [
   "Ankur", "Sopan", "Kuhi", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
   "XI-SCIENCE", "XI-COMMERCE", "XI-ARTS", "XII-SCIENCE", "XII-COMMERCE", "XII-ARTS",
 ];
-const SCHOOL_FEE_CLASS_OPTIONS = SCHOOL_CLASS_OPTIONS.slice(0, 13);
 const SENIOR_SCHOOL_FEE_CLASS_OPTIONS = [
   "XI-SCIENCE", "XI-ARTS", "XI-COMMERCE",
   "XII-SCIENCE", "XII-ARTS", "XII-COMMERCE",
@@ -185,6 +193,9 @@ const SCHOOL_ADMIN_SECTION_TITLES: Record<string, string> = {
   applications: "Applications",
   students: "Students",
   "fee-payments": "Fee Payments",
+  "fee-breakdown": "Fee Breakdown",
+  "admit-cards": "Admit Cards",
+  marksheets: "Marksheets",
   "teachers-staff": "Teachers and Staff",
   classes: "Classes",
   subjects: "Subjects",
@@ -332,10 +343,11 @@ function scheduledFeesForStudent(
 ): ScheduledFee[] {
   const schoolToday = schoolCalendarDate(now);
   const currentAcademicStartYear = schoolToday.month >= 4 ? schoolToday.year : schoolToday.year - 1;
-  const nextMarchYear = schoolToday.month < 3
-    || (schoolToday.month === 3 && schoolToday.day <= MONTHLY_FEE_DUE_DAY)
-    ? schoolToday.year
-    : schoolToday.year + 1;
+  const nextMarchYear = schoolMonthlyFeeWindowStartYear(
+    schoolToday.year,
+    schoolToday.month,
+    schoolToday.day,
+  );
   const programScheduleStart = scopeColumn === "wing_id" && [SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(scopeId)
     ? new Date(nextMarchYear, 2, 1)
     : null;
@@ -367,6 +379,64 @@ function scheduledFeesForStudent(
   const enrollmentCalendarDate = schoolCalendarDate(new Date(enrollmentDate));
   const enrollmentAcademicStartYear = academicStartYearForDate(enrollmentCalendarDate.date);
 
+  if (scopeColumn === "school_id") {
+    const cycleStartYear = schoolMonthlyFeeWindowStartYear(
+      schoolToday.year,
+      schoolToday.month,
+      schoolToday.day,
+    );
+    const cycleStart = new Date(cycleStartYear, 2, 1);
+    const cycleEnd = new Date(cycleStartYear + 1, 2, 1);
+    const enrollmentMonthStart = new Date(
+      enrollmentCalendarDate.year,
+      enrollmentCalendarDate.month - 1,
+      1,
+    );
+    const monthCursor = enrollmentMonthStart > cycleStart ? enrollmentMonthStart : cycleStart;
+    while (monthCursor < cycleEnd) {
+      const year = monthCursor.getFullYear();
+      const month = monthCursor.getMonth();
+      const startOfMonth = `${year}-${String(month + 1).padStart(2, "0")}-01`;
+      const feeAcademicStartYear = academicStartYearForDate(startOfMonth);
+      const feeClassName = feeAcademicStartYear === null
+        ? null
+        : schoolFeeClassForAcademicOffset(className, feeAcademicStartYear - currentAcademicStartYear);
+      const monthlyFee = feeClassName && !isSeniorSchoolClass(feeClassName)
+        ? feeStructures
+          .filter((fee) =>
+            value(fee, "school_id") === scopeId
+            && value(fee, "class_name") === feeClassName
+            && value(fee, "fee_type") === "monthly"
+            && value(fee, "active") === "true",
+          )
+          .sort((left, right) => value(right, "academic_year").localeCompare(value(left, "academic_year")))[0]
+        : undefined;
+      const monthlyAmount = amount(monthlyFee?.amount);
+      if (monthlyFee && monthlyAmount > 0 && feeAcademicStartYear !== null) {
+        const dueDate = monthlyFeeDueDate(year, month + 1);
+        const id = `monthly:${dueDate}`;
+        const paymentStatus = paymentStatusFor(id);
+        if (!hasInvoiceForPeriod("monthly", year, month) && paymentStatus !== "approved") {
+          const lateFine = monthlyLateFine(dueDate, schoolToday.date, enrollmentCalendarDate.date);
+          result.push({
+            id,
+            description: value(monthlyFee, "fee_name") || "Monthly fee",
+            period: `${monthCursor.toLocaleDateString("en-IN", { month: "long", year: "numeric" })} · Due ${textDate(dueDate)}`,
+            dueDate,
+            amount: monthlyAmount + lateFine.amount,
+            feeType: "monthly",
+            paymentStatus,
+            lateFeeAmount: lateFine.amount,
+            lateDays: lateFine.days,
+            payable: true,
+            availableIn: academicYearFromStart(feeAcademicStartYear),
+          });
+        }
+      }
+      monthCursor.setMonth(monthCursor.getMonth() + 1);
+    }
+  }
+
   for (const [gradeIndex, scheduledClassName] of studentClassProgression(className, scopeId, scopeColumn).entries()) {
     const academicStartYear = currentAcademicStartYear + gradeIndex;
     const academicYear = academicYearFromStart(academicStartYear);
@@ -379,14 +449,14 @@ function scheduledFeesForStudent(
         && value(fee, "active") === "true",
       )
       .sort((left, right) => value(right, "academic_year").localeCompare(value(left, "academic_year")));
-    const monthlyFee = isSeniorSchoolClass(scheduledClassName)
+    const monthlyFee = scopeColumn === "school_id" || isSeniorSchoolClass(scheduledClassName)
       ? undefined
       : activeFees.find((fee) => value(fee, "fee_type") === "monthly");
     const yearlyFee = activeFees.find((fee) => value(fee, "fee_type") === "yearly");
     const nextAcademicYear = new Date(academicStartYear + 1, 3, 1);
     const academicYearStart = new Date(academicStartYear, 3, 1);
 
-    if ((monthlyFee && amount(monthlyFee.amount) > 0) || programScheduleStart) {
+    if (scopeColumn === "wing_id" && ((monthlyFee && amount(monthlyFee.amount) > 0) || programScheduleStart)) {
       const enrollmentMonthStart = new Date(
         enrollmentCalendarDate.year,
         enrollmentCalendarDate.month - 1,
@@ -440,7 +510,9 @@ function scheduledFeesForStudent(
       }
     }
 
-    if (!yearlyFee) continue;
+    if (!yearlyFee || (scopeColumn === "school_id" && academicStartYear !== currentAcademicStartYear)) {
+      continue;
+    }
 
     const dueYear = academicStartYear + 1;
     const dueDate = marchAnnualFeeDueDate(dueYear);
@@ -648,6 +720,8 @@ export function RoleDashboard({
   const [superadminSection, setSuperadminSection] = useState("overview");
   const [schoolAdminSection, setSchoolAdminSection] = useState("dashboard");
   const [adminTimetableSection, setAdminTimetableSection] = useState("");
+  const [timetableEntrySectionId, setTimetableEntrySectionId] = useState("");
+  const [timetableEntrySubjectId, setTimetableEntrySubjectId] = useState("");
   const [summaryPeriod, setSummaryPeriod] = useState<"day" | "week" | "month" | "year">("month");
   const [feeSetupTarget, setFeeSetupTarget] = useState("all-schools");
   const [sharedSchoolFees, setSharedSchoolFees] = useState<Record<string, Record<string, string>>>({});
@@ -846,9 +920,14 @@ export function RoleDashboard({
         : supabase.from("payments").select("id, student_id, invoice_id, school_id, wing_id, amount, payment_type, method, reference_number, status, payment_date, submitted_by, created_at").order("created_at", { ascending: false }).limit(500)],
       ["invoices", supabase.from("student_invoices").select("id, student_id, fee_structure_id, fee_type, description, amount_due, late_fee_amount, due_date, status, created_at").order("due_date").limit(500)],
       ["timetable", supabase.from("timetable_slots").select("id, school_id, class_section_id, subject_id, teacher_id, weekday, period_number, starts_at, ends_at, room").order("weekday").order("period_number").limit(500)],
-      ["subjects", supabase.from("subjects").select("id, school_id, class_section_id, name").order("name").limit(500)],
+      ["subjects", fetchAllPages((from, to) => supabase
+        .from("subjects")
+        .select("id, school_id, class_section_id, name")
+        .order("name")
+        .order("id")
+        .range(from, to))],
       ["expenses", supabase.from("expenses").select("id, school_id, wing_id, description, category, amount, method, expense_date, created_at").order("expense_date", { ascending: false }).limit(500)],
-      ["notifications", supabase.from("school_notifications").select("id, school_id, title, body, audience, published, created_at").order("created_at", { ascending: false }).limit(100)],
+      ["notifications", supabase.from("school_notifications").select("id, school_id, title, link_url, audience, published, created_at").order("created_at", { ascending: false }).limit(100)],
       ["documents", supabase.from("student_documents").select("id, student_id, document_type, title, storage_path, created_at").order("created_at", { ascending: false }).limit(200)],
       ["feeStructures", profile.role === "student" && [SANGEET_WING_ID, KABYA_KANON_WING_ID].includes(profile.wing_id ?? "")
         ? Promise.resolve({ data: [], error: null })
@@ -2402,6 +2481,7 @@ export function RoleDashboard({
   const isKabyaKanonStudent = profile.role === "student" && profile.wing_id === KABYA_KANON_WING_ID;
   const isSuperadminWingsView = isSuperadmin && superadminSection === "wings";
   const isSuperadminAmarPatherView = isSuperadmin && superadminSection === "amar-pather";
+  const isSuperadminDepartmentFundsView = isSuperadmin && superadminSection === "department-funds";
   const isSchoolManager = isSchoolAdmin || isSuperadmin;
   const adminSectionVisible = (superadminPage: string, schoolAdminPage: string) => (
     isSuperadmin
@@ -2575,26 +2655,7 @@ export function RoleDashboard({
   const studentPayments = profile.student_id
     ? data.payments.filter((payment) => value(payment, "student_id") === profile.student_id)
     : [];
-  const paidProgramAdmission = isChitrakalaStudent || isSangeetStudent
-    ? studentPayments.find((payment) =>
-      value(payment, "payment_type") === "admission"
-      && value(payment, "status") === "approved",
-    )
-    : undefined;
-  const paidProgramAdmissionDate = value(paidProgramAdmission ?? {}, "payment_date")
-    || value(paidProgramAdmission ?? {}, "created_at").slice(0, 10);
-  const paidProgramAdmissionSchedule: ScheduledFee[] = paidProgramAdmission
-    ? [{
-      id: `admission:${value(paidProgramAdmission, "id")}`,
-      description: "Admission fee",
-      period: paidProgramAdmissionDate ? `Paid during admission · ${textDate(paidProgramAdmissionDate)}` : "Paid during admission",
-      dueDate: paidProgramAdmissionDate || value(studentRecord ?? {}, "created_at").slice(0, 10),
-      amount: amount(paidProgramAdmission.amount),
-      feeType: "admission",
-      paymentStatus: "approved",
-      payable: false,
-    }]
-    : [];
+  const previousPayments = studentPayments.filter((payment) => value(payment, "status") === "approved");
   const studentWithdrawalRequest = profile.student_id
     ? data.withdrawalRequests.find((request) => value(request, "student_id") === profile.student_id)
     : undefined;
@@ -2616,6 +2677,11 @@ export function RoleDashboard({
       ? `Separate yearly fee ${money(separateYearlyFeeAmount)} is due every March after the admission year, in addition to ${studentYearlyInstallmentCount || 1} installment${studentYearlyInstallmentCount === 1 ? "" : "s"}.`
       : "The separate yearly fee for later years has not been configured yet. Installment fees are listed separately."
     : undefined;
+  const schoolMonthlyCycleStartYear = schoolMonthlyFeeWindowStartYear(
+    schoolCalendarToday.year,
+    schoolCalendarToday.month,
+    schoolCalendarToday.day,
+  );
   const invoicePayments = visibleInvoices
     .filter((invoice) => {
       if (!["pending", "partial"].includes(value(invoice, "status"))) return false;
@@ -2637,6 +2703,10 @@ export function RoleDashboard({
       const enrollmentDate = invoiceEnrollmentDate(invoice);
       const lateFine = monthlyLateFine(dueDate, schoolToday, enrollmentDate);
       const linkedPayments = studentPayments.filter((payment) => value(payment, "invoice_id") === invoiceId);
+      const schoolMonthlyFeeInPaymentWindow = studentFeeScopeColumn === "school_id"
+        && value(invoice, "fee_type") === "monthly"
+        && dueDate >= `${schoolMonthlyCycleStartYear}-03-01`
+        && dueDate < `${schoolMonthlyCycleStartYear + 1}-03-01`;
       return {
         id: `invoice:${invoiceId}`,
         description: value(invoice, "description"),
@@ -2649,6 +2719,7 @@ export function RoleDashboard({
         invoiceId,
         payable: !isAcademicFee
           || invoiceAcademicStartYear <= currentAcademicStartYear
+          || schoolMonthlyFeeInPaymentWindow
           || ((isChitrakalaStudent || isSangeetStudent || isKabyaKanonStudent)
             && value(invoice, "fee_type") === "monthly"
             && invoiceAcademicStartYear <= currentAcademicStartYear + 1),
@@ -2663,7 +2734,6 @@ export function RoleDashboard({
       };
     });
   const upcomingPayments = [
-    ...paidProgramAdmissionSchedule,
     ...invoicePayments,
     ...(studentRecord && studentClass
       ? scheduledFeesForStudent(
@@ -2950,7 +3020,104 @@ export function RoleDashboard({
     const rightClassOrder = SCHOOL_CLASS_OPTIONS.indexOf(right.className);
     return (leftClassOrder < 0 ? SCHOOL_CLASS_OPTIONS.length : leftClassOrder) - (rightClassOrder < 0 ? SCHOOL_CLASS_OPTIONS.length : rightClassOrder);
   });
+  const subjectClassGroups = groupedClassSections
+    .map((group) => ({
+      ...group,
+      sections: group.sections.filter((section) => value(section, "active") === "true"),
+    }))
+    .filter((group) => group.sections.length > 0);
+  const savedSubjectGroups = groupedClassSections
+    .map((group) => {
+      const sectionIds = new Set(group.sections.map((section) => value(section, "id")));
+      const groupedSubjects = new Map<string, { name: string; ids: string[] }>();
+      for (const subject of data.subjects) {
+        const name = value(subject, "name").trim();
+        const sectionId = value(subject, "class_section_id");
+        const key = name.toLocaleLowerCase();
+        if (!name || !sectionIds.has(sectionId)) continue;
+        const entry = groupedSubjects.get(key) ?? { name, ids: [] };
+        entry.ids.push(value(subject, "id"));
+        groupedSubjects.set(key, entry);
+      }
+      return {
+        ...group,
+        subjects: Array.from(groupedSubjects.values())
+          .sort((left, right) => left.name.localeCompare(right.name)),
+      };
+    })
+    .filter((group) => group.subjects.length > 0);
+  async function saveClassSubject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase) {
+      setMessage("Supabase is not configured.");
+      setMessageIsError(true);
+      return;
+    }
+
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const classGroupKey = String(form.get("class_group") ?? "");
+    const subjectName = String(form.get("name") ?? "").trim();
+    const classGroup = subjectClassGroups.find((group) => `${group.schoolId}:${group.className}` === classGroupKey);
+    if (!classGroup || !subjectName) {
+      setMessage("Select a class and enter a subject name.");
+      setMessageIsError(true);
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = await supabase.from("subjects").upsert(
+        classGroup.sections.map((section) => ({
+          school_id: classGroup.schoolId,
+          class_section_id: value(section, "id"),
+          name: subjectName,
+        })),
+        { onConflict: "class_section_id,name", ignoreDuplicates: true },
+      );
+      if (error) {
+        setMessage(`Subject could not be saved: ${error.message}`);
+        setMessageIsError(true);
+      } else {
+        setMessage(`${subjectName} saved for ${classGroup.className} across ${classGroup.sections.length} active section${classGroup.sections.length === 1 ? "" : "s"}.`);
+        setMessageIsError(false);
+        formElement.reset();
+        await refresh();
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Subject could not be saved.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function deleteClassSubject(subjectIds: string[], subjectName: string, className: string) {
+    if (!supabase || !subjectIds.length
+      || !window.confirm(`Remove ${subjectName} from every section of ${className}?`)) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = await supabase.from("subjects").delete().in("id", subjectIds);
+      if (error) {
+        setMessage(`Subject could not be removed: ${error.message}`);
+        setMessageIsError(true);
+      } else {
+        setMessage(`${subjectName} removed from ${className}.`);
+        setMessageIsError(false);
+        await refresh();
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Subject could not be removed.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
   const selectedTimetableSection = schoolAdminSections.find((section) => value(section, "id") === adminTimetableSection) ?? schoolAdminSections[0];
+  const timetableEntrySubjects = data.subjects.filter(
+    (subject) => value(subject, "class_section_id") === timetableEntrySectionId,
+  );
   const timetableDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
   const timetablePeriods = Array.from(new Set(data.timetable
     .filter((slot) => !selectedTimetableSection || value(slot, "class_section_id") === value(selectedTimetableSection, "id"))
@@ -3462,6 +3629,7 @@ export function RoleDashboard({
                     { id: "students", label: "Students", icon: GraduationCap },
                     { id: "admins", label: "Admins", icon: Users },
                     { id: "fee-setup", label: "Fee setup", icon: WalletCards },
+                    { id: "department-funds", label: "Department Funds", icon: Landmark },
                     { id: "wings", label: "Wings", icon: Network },
                     { id: "e-commerce", label: "E-commerce", icon: CircleDollarSign },
                     { id: "amar-pather", label: "Amar Pather", icon: ShoppingBag },
@@ -3514,6 +3682,9 @@ export function RoleDashboard({
                     { id: "applications", label: "Applications", icon: ClipboardList },
                     { id: "students", label: "Students", icon: GraduationCap },
                     { id: "fee-payments", label: "Fee Payments", icon: Banknote },
+                    { id: "fee-breakdown", label: "Fee Breakdown", icon: WalletCards },
+                    { id: "admit-cards", label: "Admit Cards", icon: ClipboardCheck },
+                    { id: "marksheets", label: "Marksheets", icon: FileSpreadsheet },
                     { id: "teachers-staff", label: "Teachers and Staff", icon: Users },
                     { id: "classes", label: "Classes", icon: BookOpen },
                     { id: "subjects", label: "Subjects", icon: ClipboardCheck },
@@ -3595,7 +3766,7 @@ export function RoleDashboard({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex items-center gap-2">
+                  {!isSuperadminDepartmentFundsView && <label className="flex items-center gap-2">
                     <span className="sr-only">Filter by school</span>
                     <select
                       aria-label="Filter dashboard by school"
@@ -3610,7 +3781,7 @@ export function RoleDashboard({
                         <option key={value(school, "id")} value={value(school, "id")}>{value(school, "name")}</option>
                       ))}
                     </select>
-                  </label>
+                  </label>}
                   <Link href="/" aria-label="Return to public site" className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#5b5563] transition hover:bg-[#fff7f8]">
                     <ArrowLeft size={16} aria-hidden="true" /><span className="hidden sm:inline">Public site</span>
                   </Link>
@@ -3623,10 +3794,12 @@ export function RoleDashboard({
                 <div>
                   {!isSuperadminWingsView && <p className="text-xs font-bold uppercase tracking-[.18em] text-[#DC2626]">{isSuperadminAmarPatherView ? "Store administration" : "Organization management"}</p>}
                   <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-                    {{ overview: "Dashboards", students: "Students", admissions: "Transactions", schools: "School operations", admins: "Admins", "fee-setup": "Fee setup", wings: "Wings", "e-commerce": "E-commerce", "amar-pather": "Amar Pather Admin", news: "News" }[superadminSection]}
+                    {{ overview: "Dashboards", students: "Students", admissions: "Transactions", schools: "School operations", admins: "Admins", "fee-setup": "Fee setup", "department-funds": "Department Fund Management", wings: "Wings", "e-commerce": "E-commerce", "amar-pather": "Amar Pather Admin", news: "News" }[superadminSection]}
                   </h1>
                   {!isSuperadminWingsView && <p className="mt-2 text-sm text-[#6b7280]">
-                    {isSuperadminAmarPatherView
+                    {isSuperadminDepartmentFundsView
+                      ? "Create department accounts, approve fund requests and transfers, and review financial activity."
+                      : isSuperadminAmarPatherView
                       ? "Manage Amar Pather products, orders, payments, and store settings."
                       : <>{selectedSchoolId ? schoolsById.get(selectedSchoolId) ?? "Selected school" : "All schools"}{" · "}wing and commerce activity remains separately scoped</>}
                   </p>}
@@ -3638,7 +3811,9 @@ export function RoleDashboard({
               </>
             )}
         {!(isSuperadminAmarPatherView) && (!isSuperadminWingsView || messageIsError) && <ActionMessage error={messageIsError}>{message}</ActionMessage>}
-        {isSuperadminAmarPatherView ? (
+        {isSuperadminDepartmentFundsView ? (
+          <DepartmentFundManagement />
+        ) : isSuperadminAmarPatherView ? (
           <AmarPatherAdmin />
         ) : loading ? (
           <p className="mt-10 text-sm text-ink/60">Loading your authorized records…</p>
@@ -3650,7 +3825,7 @@ export function RoleDashboard({
                   <Stat label="Student ID" value={value(data.students[0] ?? {}, "student_code") || "—"} icon={GraduationCap} />
                   <Stat label="Class / section" value={studentClassLabel} icon={BookOpen} />
                   <Stat label="Pending fees" value={money(visibleInvoices.filter((invoice) => ["pending", "partial"].includes(value(invoice, "status"))).reduce((sum, invoice) => sum + outstandingBalance(invoice), 0))} icon={CircleDollarSign} />
-                  <Stat label="Payments" value={String(data.payments.length)} icon={Banknote} />
+                  <Stat label="Payments" value={String(previousPayments.length)} icon={Banknote} />
                 </div>
                 <div className="grid gap-6 lg:grid-cols-2">
                   <Panel title="Student details">
@@ -3695,9 +3870,9 @@ export function RoleDashboard({
                     )}
                   </Panel>}
                   <Panel title="Previous payments">
-                    {data.payments.length ? <div className="space-y-3">{data.payments.map((payment) => (
+                    {previousPayments.length ? <div className="space-y-3">{previousPayments.map((payment) => (
                       <div key={value(payment, "id")} className="flex items-center justify-between gap-3 border-b border-ink/10 pb-3 text-sm">
-                        <div><p className="font-semibold text-ink">{scheduledPaymentLabel(payment) || `${value(payment, "payment_type")} · ${value(payment, "method")}`}</p><p className="mt-1 text-xs text-ink/50">{value(payment, "method").toUpperCase()} · {textDate(value(payment, "payment_date"))} · {value(payment, "status")}</p></div>
+                        <div><p className="font-semibold text-ink">{scheduledPaymentLabel(payment) || (value(payment, "payment_type") === "admission" ? "Admission fee" : `${value(payment, "payment_type")} · ${value(payment, "method")}`)}</p><p className="mt-1 text-xs text-ink/50">{value(payment, "method").toUpperCase()} · {textDate(value(payment, "payment_date"))} · {value(payment, "status")}</p></div>
                         <strong>{money(payment.amount)}</strong>
                       </div>
                     ))}</div> : <Empty>No payment records yet.</Empty>}
@@ -3730,7 +3905,7 @@ export function RoleDashboard({
                                     setSelectedFeePaymentId(payment.id);
                                     setFeePaymentReference("");
                                   }}
-                                  className="rounded-full bg-leaf px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                                  className="rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                                 >
                                   Pay
                                 </button>
@@ -3787,21 +3962,38 @@ export function RoleDashboard({
                     ))}</div> : <Empty>Timetable has not been published yet.</Empty>}
                   </Panel>
                   <Panel title="Admit cards & marksheets" description="Documents are private and available only to your signed-in account.">
-                    {data.documents.length ? <div className="space-y-3">{data.documents.map((document) => (
-                      <div key={value(document, "id")} className="flex items-center justify-between gap-3 rounded-xl bg-[#ffffff] p-3">
-                        <div><p className="font-semibold text-ink">{value(document, "title")}</p><p className="text-xs text-ink/55">{value(document, "document_type").replace("_", " ")}</p></div>
-                        <button onClick={() => void downloadDocument(document)} className="inline-flex items-center gap-2 text-sm font-bold text-leaf"><Download size={16} /> Download</button>
+                    {profile.school_id ? <SchoolAdmitCard /> : <Empty>Admit cards are available only for school students.</Empty>}
+                    {data.documents.length > 0 && (
+                      <div className="mt-4 border-t border-ink/10 pt-4">
+                        <p className="mb-3 text-xs font-bold uppercase tracking-wide text-ink/45">Other private documents</p>
+                        <div className="space-y-3">{data.documents.map((document) => (
+                          <div key={value(document, "id")} className="flex items-center justify-between gap-3 rounded-xl bg-[#ffffff] p-3">
+                            <div><p className="font-semibold text-ink">{value(document, "title")}</p><p className="text-xs text-ink/55">{value(document, "document_type").replace("_", " ")}</p></div>
+                            <button onClick={() => void downloadDocument(document)} className="inline-flex items-center gap-2 text-sm font-bold text-leaf"><Download size={16} /> Download</button>
+                          </div>
+                        ))}</div>
                       </div>
-                    ))}</div> : <Empty>No documents have been added to your account.</Empty>}
+                    )}
                   </Panel>
                 </div>
                 <Panel title="School notifications">
-                  {data.notifications.length ? <div className="space-y-3">{data.notifications.map((notice) => (
-                    <article key={value(notice, "id")} className="border-b border-ink/10 pb-3">
-                      <h3 className="font-bold text-ink">{value(notice, "title")}</h3>
-                      <p className="mt-1 text-sm leading-6 text-ink/65">{value(notice, "body")}</p>
-                    </article>
-                  ))}</div> : <Empty>No school notifications have been posted.</Empty>}
+                  {data.notifications.length ? (
+                    <div className="space-y-3">
+                      {data.notifications.map((notice) => {
+                        const link = safeHttpUrl(value(notice, "link_url"));
+                        return (
+                          <article key={value(notice, "id")} className="border-b border-ink/10 pb-3">
+                            <h3 className="font-bold text-ink">{value(notice, "title")}</h3>
+                            {link ? (
+                              <a href={link} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm font-bold text-leaf hover:underline">
+                                Open link <ArrowUpRight size={14} aria-hidden="true" />
+                              </a>
+                            ) : <p className="mt-1 text-xs text-ink/50">Link not available.</p>}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  ) : <Empty>No school notifications have been posted.</Empty>}
                 </Panel>
               </>
             )}
@@ -4401,12 +4593,55 @@ export function RoleDashboard({
                 }
                   </>
                 )}
+                {isSchoolAdmin && schoolAdminSection === "marksheets" && (
+                  <SchoolMarksheetBuilder
+                    schoolName={schoolAdminSchoolName}
+                    schoolLogo={schoolAdminSchoolLogo}
+                    sections={schoolAdminSections
+                      .filter((section) => value(section, "active") === "true")
+                      .map((section) => ({
+                        id: value(section, "id"),
+                        className: value(section, "class_name"),
+                        sectionName: value(section, "section_name"),
+                      }))}
+                    students={data.students
+                      .filter((student) => value(student, "status") === "active")
+                      .map((student) => ({
+                        id: value(student, "id"),
+                        studentCode: value(student, "student_code"),
+                        fullName: value(student, "full_name"),
+                        dateOfBirth: value(student, "date_of_birth"),
+                        guardianName: value(student, "guardian_name"),
+                        classSectionId: value(student, "class_section_id"),
+                        rollNumber: value(student, "roll_number"),
+                      }))}
+                    subjects={data.subjects.map((subject) => ({
+                      id: value(subject, "id"),
+                      name: value(subject, "name"),
+                      classSectionId: value(subject, "class_section_id"),
+                    }))}
+                  />
+                )}
+                {isSchoolAdmin && schoolAdminSection === "fee-breakdown" && (
+                  <SchoolClassFeeBreakdownManager
+                    schoolId={profile.school_id ?? ""}
+                    classes={subjectClassGroups.map((group) => group.className)}
+                  />
+                )}
                 {(isSuperadmin
                   ? superadminSection === "schools"
                   : isSchoolAdmin
-                    ? ["teachers-staff", "classes", "subjects", "timetable", "fee-payments", "dashboard", "students", "notifications", "rankers", "news"].includes(schoolAdminSection)
+                        ? ["teachers-staff", "classes", "subjects", "timetable", "fee-payments", "admit-cards", "dashboard", "students", "notifications", "rankers", "news"].includes(schoolAdminSection)
                     : true) && (
                   <>
+                {isSchoolAdmin && schoolAdminSection === "admit-cards" && (
+                  <AdmitCardManager
+                    schools={[{
+                      id: profile.school_id ?? "",
+                      name: profile.school_id ? schoolsById.get(profile.school_id) ?? profile.school_id : "Assigned school",
+                    }]}
+                  />
+                )}
                 <div className={isSchoolAdmin && ["classes", "subjects"].includes(schoolAdminSection) ? "grid gap-6" : "grid gap-6 xl:grid-cols-2"}>
                   {adminSectionVisible("schools", "teachers-staff") && <Panel title="Teacher accounts" description="Teacher accounts are enabled when the school administrator creates them.">
                     <form onSubmit={(event) => {
@@ -4621,29 +4856,56 @@ export function RoleDashboard({
                       </div>
                     ) : <div className="mt-5"><Empty>No classes or sections have been created yet.</Empty></div>}
                   </Panel>}
-                  {adminSectionVisible("schools", "subjects") && <Panel title="Subjects">
-                    <form onSubmit={(event) => void submitInsert(event, "subjects", (form) => {
-                      const section = data.sections.find((row) => value(row, "id") === String(form.get("class_section_id") ?? ""));
-                      return {
-                        school_id: profile.school_id ?? value(section ?? {}, "school_id"),
-                        class_section_id: String(form.get("class_section_id") ?? ""),
-                        name: String(form.get("name") ?? "").trim(),
-                      };
-                    })} className="grid gap-3 sm:grid-cols-2">
-                      <FormSelect label="Class / section" name="class_section_id" options={data.sections.filter((section) => isSuperadmin || value(section, "school_id") === profile.school_id).map((section) => ({ value: value(section, "id"), label: sectionName(value(section, "id")) }))} />
-                      <FormInput label="Subject" name="name" placeholder="e.g. English, Science, Maths" />
-                      <button disabled={busy} className="rounded-full bg-red-600 px-4 py-3 text-sm font-bold text-white">Add subject</button>
-                    </form>
-                    {data.subjects.length ? (
-                      <div className="mt-5 space-y-2 text-sm">
-                        {data.subjects.map((subject) => (
-                          <div key={value(subject, "id")} className="flex items-center justify-between gap-3 rounded-lg bg-[#ffffff] px-3 py-2">
-                            <span>{sectionName(value(subject, "class_section_id"))} · {value(subject, "name")}</span>
-                            <button onClick={() => void deleteRow("subjects", value(subject, "id"))} aria-label={`Delete ${value(subject, "name")}`} className="text-red-700"><Trash2 size={15} /></button>
-                          </div>
+                  {adminSectionVisible("schools", "subjects") && <Panel
+                    title="Subjects by class"
+                    description="Save each subject once for a class. It will be available in the marksheet for every active section of that class."
+                  >
+                    {subjectClassGroups.length ? (
+                      <form onSubmit={(event) => void saveClassSubject(event)} className="grid gap-3 sm:grid-cols-2">
+                        <FormSelect
+                          label="Class"
+                          name="class_group"
+                          options={subjectClassGroups.map((group) => ({
+                            value: `${group.schoolId}:${group.className}`,
+                            label: `${isSuperadmin ? `${schoolsById.get(group.schoolId) ?? group.schoolId} · ` : ""}${group.className} · ${group.sections.length} section${group.sections.length === 1 ? "" : "s"}`,
+                          }))}
+                        />
+                        <FormInput label="Subject name" name="name" placeholder="e.g. English, Science, Mathematics" />
+                        <button disabled={busy} className="rounded-full bg-red-600 px-4 py-3 text-sm font-bold text-white sm:col-span-2">
+                          Save subject for class
+                        </button>
+                      </form>
+                    ) : (
+                      <Empty>Create an active class section before adding subjects.</Empty>
+                    )}
+                    {savedSubjectGroups.length ? (
+                      <div className="mt-5 grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-3">
+                        {savedSubjectGroups.map((group) => (
+                          <section key={`${group.schoolId}:${group.className}`} className="rounded-xl border border-ink/10 bg-[#ffffff] p-3">
+                            <h3 className="mb-2 font-bold text-ink">
+                              {isSuperadmin ? `${schoolsById.get(group.schoolId) ?? group.schoolId} · ` : ""}
+                              {group.className}
+                            </h3>
+                            <div className="flex flex-wrap gap-2">
+                              {group.subjects.map((subject) => (
+                                <span key={subject.name.toLocaleLowerCase()} className="inline-flex items-center gap-1 rounded-full border border-ink/10 bg-white py-1 pl-3 pr-1.5 text-xs">
+                                  {subject.name}
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void deleteClassSubject(subject.ids, subject.name, group.className)}
+                                    aria-label={`Remove ${subject.name} from ${group.className}`}
+                                    className="rounded-full p-1 text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                  >
+                                    <Trash2 size={13} aria-hidden="true" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          </section>
                         ))}
                       </div>
-                    ) : <Empty>No subjects have been created for this school yet.</Empty>}
+                    ) : <Empty>No subjects have been saved for this school yet.</Empty>}
                   </Panel>}
                 </div>
                 <div className={isSchoolAdmin && schoolAdminSection === "timetable" ? "grid gap-6" : "grid gap-6 xl:grid-cols-2"}>
@@ -4668,9 +4930,54 @@ export function RoleDashboard({
                         ends_at: form.get("ends_at"),
                         room: form.get("room") || null,
                       };
-                    })} className="grid gap-3 sm:grid-cols-2">
-                      <FormSelect label="Class / section" name="class_section_id" options={data.sections.filter((section) => isSuperadmin || value(section, "school_id") === profile.school_id).map((section) => ({ value: value(section, "id"), label: sectionName(value(section, "id")) }))} />
-                      <FormSelect label="Subject" name="subject_id" options={data.subjects.map((subject) => ({ value: value(subject, "id"), label: value(subject, "name") }))} />
+                    })} onReset={() => {
+                      setTimetableEntrySectionId("");
+                      setTimetableEntrySubjectId("");
+                    }} className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-sm font-semibold text-ink">
+                        Class / section
+                        <select
+                          required
+                          name="class_section_id"
+                          value={timetableEntrySectionId}
+                          onChange={(event) => {
+                            setTimetableEntrySectionId(event.target.value);
+                            setTimetableEntrySubjectId("");
+                          }}
+                          className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-leaf"
+                        >
+                          <option value="" disabled>Select…</option>
+                          {data.sections
+                            .filter((section) => isSuperadmin || value(section, "school_id") === profile.school_id)
+                            .map((section) => (
+                              <option key={value(section, "id")} value={value(section, "id")}>
+                                {sectionName(value(section, "id"))}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <label className="block text-sm font-semibold text-ink">
+                        Subject
+                        <select
+                          required
+                          name="subject_id"
+                          value={timetableEntrySubjectId}
+                          disabled={!timetableEntrySectionId}
+                          onChange={(event) => setTimetableEntrySubjectId(event.target.value)}
+                          className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-leaf disabled:bg-gray-50"
+                        >
+                          <option value="" disabled>
+                            {!timetableEntrySectionId
+                              ? "Select class / section first"
+                              : timetableEntrySubjects.length ? "Select…" : "No subjects configured for this section"}
+                          </option>
+                          {timetableEntrySubjects.map((subject) => (
+                            <option key={value(subject, "id")} value={value(subject, "id")}>
+                              {value(subject, "name")}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                       <FormSelect label="Teacher" name="teacher_id" options={data.staff.filter((staff) => value(staff, "employment_type") === "teacher" && value(staff, "approval_status") === "approved" && value(staff, "active") === "true").map((staff) => ({ value: value(staff, "id"), label: value(staff, "full_name") }))} />
                       <FormSelect label="Weekday" name="weekday" options={["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day, index) => ({ value: String(index + 1), label: day }))} />
                       <FormInput label="Period number" name="period_number" type="number" min="1" />
@@ -4745,14 +5052,15 @@ export function RoleDashboard({
                     <form onSubmit={(event) => void submitInsert(event, "school_notifications", (form) => ({
                       school_id: profile.school_id ?? String(form.get("school_id") ?? ""),
                       title: String(form.get("title") ?? "").trim(),
-                      body: String(form.get("body") ?? "").trim(),
+                      body: "",
+                      link_url: String(form.get("link_url") ?? "").trim(),
                       audience: String(form.get("audience") ?? "all"),
                       published: true,
                       created_by: profile.id,
                     }))} className="space-y-3">
                       {isSuperadmin && <FormSelect label="School" name="school_id" options={data.schools.map((school) => ({ value: value(school, "id"), label: value(school, "name") }))} />}
-                      <FormInput label="Notification title" name="title" />
-                      <label className="block text-sm font-semibold text-ink">Message<textarea required name="body" rows={3} className="mt-2 w-full rounded-xl border border-ink/15 px-3 py-2.5 text-sm" /></label>
+                      <FormInput label="Heading" name="title" />
+                      <FormInput label="Link URL" name="link_url" type="url" placeholder="https://…" />
                       <FormSelect label="Audience" name="audience" options={["all", "students", "teachers", "parents"].map((item) => ({ value: item, label: item }))} />
                       <button disabled={busy} className="rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white hover:bg-red-700">Publish notification</button>
                     </form>
@@ -4764,12 +5072,12 @@ export function RoleDashboard({
                         </summary>
                         <form onSubmit={(event) => void submitUpdate(event, "school_notifications", value(notice, "id"), (form) => ({
                           title: String(form.get("title") ?? "").trim(),
-                          body: String(form.get("body") ?? "").trim(),
+                          link_url: String(form.get("link_url") ?? "").trim(),
                           audience: String(form.get("audience") ?? "all"),
                           published: form.get("published") === "on",
                         }))} className="mt-3 space-y-2">
-                          <FormInput label="Title" name="title" defaultValue={value(notice, "title")} />
-                          <label className="block text-xs font-semibold text-ink">Message<textarea required name="body" rows={3} defaultValue={value(notice, "body")} className="mt-2 w-full rounded-xl border border-ink/15 px-3 py-2.5 text-sm" /></label>
+                          <FormInput label="Heading" name="title" defaultValue={value(notice, "title")} />
+                          <FormInput label="Link URL" name="link_url" type="url" defaultValue={value(notice, "link_url")} placeholder="https://…" />
                           <FormSelect label="Audience" name="audience" defaultValue={value(notice, "audience")} options={["all", "students", "teachers", "parents"].map((item) => ({ value: item, label: item }))} />
                           <label className="flex items-center gap-2 text-xs font-semibold"><input name="published" type="checkbox" defaultChecked={value(notice, "published") === "true"} /> Published</label>
                           <div className="flex gap-2">

@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, GraduationCap, ShieldCheck, ShoppingBag } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { normalizeCustomerPhone } from "@/lib/customer-auth";
+import { departmentAuthEmail, normalizeDepartmentUsername } from "@/lib/department-auth";
 
-type LoginMode = "student" | "customer" | "staff";
+type LoginMode = "student" | "customer" | "staff" | "department";
 
 const AMAR_PATHER_ACCOUNT = "/portal?store=amar-pather";
 const PRAYAS_BOOK_RALLY_ACCOUNT = "/portal?store=prayas-book-rally";
@@ -108,9 +109,16 @@ export default function LoginPage() {
       }
     } else {
       const value = identifier.trim();
-      const credentials = value.includes("@")
-        ? { email: value, password }
-        : { phone: value, password };
+      if (mode === "department" && !normalizeDepartmentUsername(value)) {
+        setMessage("Enter a department username using 3–30 letters, numbers, dots, underscores, or hyphens.");
+        setBusy(false);
+        return;
+      }
+      const credentials = mode === "department"
+        ? { email: departmentAuthEmail(value), password }
+        : value.includes("@")
+          ? { email: value, password }
+          : { phone: value, password };
       const { error } = await supabase.auth.signInWithPassword(credentials);
       if (error) {
         const phoneLoginDisabled = !value.includes("@")
@@ -157,11 +165,23 @@ export default function LoginPage() {
       setBusy(false);
       return;
     }
+    if (mode === "department" && profile.role !== "department_admin") {
+      await supabase.auth.signOut();
+      setMessage("This account is not set up as a department administrator.");
+      setBusy(false);
+      return;
+    }
     if (mode === "staff" && ["student", "customer"].includes(profile.role)) {
       await supabase.auth.signOut();
       setMessage(profile.role === "customer"
         ? "Use the customer sign-in option for this account."
         : "Use the student sign-in option for this account.");
+      setBusy(false);
+      return;
+    }
+    if (mode === "staff" && profile.role === "department_admin") {
+      await supabase.auth.signOut();
+      setMessage("Use the Department sign-in option for this account.");
       setBusy(false);
       return;
     }
@@ -185,16 +205,17 @@ export default function LoginPage() {
               <p className="text-xs font-bold uppercase tracking-[.2em] text-leaf">PACB account</p>
               <h1 className="mt-2 text-3xl font-bold text-ink">Sign in</h1>
               <p className="mt-2 text-sm leading-6 text-ink/60">
-                Access your customer, student, teacher, and administrator workspace.
+                Access your customer, student, teacher, administrator, or department workspace.
               </p>
             </div>
           </div>
 
-          <div className="mt-7 grid grid-cols-3 rounded-full bg-[#fff5f6] p-1">
+          <div className="mt-7 grid grid-cols-4 rounded-full bg-[#fff5f6] p-1">
             {([
               ["student", "Student"],
               ["customer", "Customer"],
               ["staff", "Teacher / Admin"],
+              ["department", "Department"],
             ] as const).map(([value, label]) => (
               <button
                 type="button"
@@ -215,7 +236,7 @@ export default function LoginPage() {
 
           <form onSubmit={submit} className="mt-6 space-y-4">
             <label className="block text-sm font-semibold text-ink">
-              {mode === "student" ? "Student ID or registered phone" : mode === "customer" ? "Phone number or email" : "Email or phone"}
+              {mode === "student" ? "Student ID or registered phone" : mode === "customer" ? "Phone number or email" : mode === "department" ? "Department username" : "Email or phone"}
               <input
                 required
                 autoComplete="username"
@@ -238,12 +259,14 @@ export default function LoginPage() {
                 </label>
                 <p className="text-xs leading-5 text-ink/55">{mode === "customer"
                   ? "Sign in with the phone number or optional email you registered and your date of birth in YYYY-MM-DD format."
-                  : "Sign in with your Student ID or registered phone number and your date of birth."}</p>
+                  : "Sign in with your Student ID or registered phone number and your date of birth. If the phone is shared, use your own date of birth."}</p>
               </>
             ) : (
               <>
                 <p className="text-xs leading-5 text-ink/55">
-                  If phone sign-in is disabled, use the email registered with your teacher account.
+                  {mode === "department"
+                    ? "Use the username and temporary password assigned by the PACB Super Admin."
+                    : "If phone sign-in is disabled, use the email registered with your teacher account."}
                 </p>
                 <label className="block text-sm font-semibold text-ink">
                   Password

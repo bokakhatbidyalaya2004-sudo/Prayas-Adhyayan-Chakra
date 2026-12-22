@@ -1,6 +1,10 @@
 export const MONTHLY_FEE_DUE_DAY = 5;
 export const MONTHLY_LATE_FINE_PER_DAY = 5;
 
+export function schoolMonthlyFeeWindowStartYear(year: number, month: number, day: number): number {
+  return month < 3 || (month === 3 && day <= MONTHLY_FEE_DUE_DAY) ? year : year + 1;
+}
+
 export function schoolCalendarDate(date: Date) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
