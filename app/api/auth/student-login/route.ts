@@ -26,10 +26,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
 
-  const identifier = body.identifier?.trim();
+  const identifier = typeof body.identifier === "string" ? body.identifier.trim() : "";
   if (!identifier || identifier.length > 120) {
     return NextResponse.json({ error: "Enter your student ID or registered phone number." }, { status: 400 });
   }
+  const dateOfBirth = typeof body.dob === "string" ? body.dob : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) return failure();
   const ip = request.headers.get("x-real-ip") ?? "unknown";
   const hash = (value: string) =>
     createHmac("sha256", pepper).update(value).digest("hex");
@@ -65,6 +67,7 @@ export async function POST(request: NextRequest) {
       .select("id, user_id, student_code, phone, date_of_birth, status, auth_email")
       .eq("phone", identifier)
       .eq("status", "active")
+      .eq("date_of_birth", dateOfBirth)
       .limit(2);
     if (phoneResult.error) {
       return NextResponse.json({ error: "Student sign-in is temporarily unavailable." }, { status: 503 });
@@ -85,7 +88,7 @@ export async function POST(request: NextRequest) {
   }
   if (!profile || !profile.active || profile.role !== "student") return failure();
 
-  if (!body.dob || !/^\d{4}-\d{2}-\d{2}$/.test(body.dob) || student.date_of_birth !== body.dob) {
+  if (student.date_of_birth !== dateOfBirth) {
     return failure();
   }
 

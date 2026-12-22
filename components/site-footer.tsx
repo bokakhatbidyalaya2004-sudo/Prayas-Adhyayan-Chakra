@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   CreditCard,
   Facebook,
+  FileText,
   Instagram,
   Landmark,
   Mail,
@@ -102,9 +103,19 @@ export function SiteFooter() {
           <nav aria-label="Account and administration">
             <h2 className="text-xs font-extrabold uppercase tracking-[.18em] text-[#f0d48e]">Account</h2>
             <ul className="mt-3 space-y-2 text-xs text-white/75 sm:mt-4 sm:space-y-3 sm:text-sm">
-              <li><Link href="/login" className="transition hover:text-white">Portal login</Link></li>
-              <li><Link href="/admin" className="transition hover:text-white">Admin sign in</Link></li>
+              <li><Link href="/login" className="transition hover:text-white">Portal / admin login</Link></li>
               <li><Link href="/confidential" className="transition hover:text-white">Confidential area</Link></li>
+              <li>
+                <a
+                  href="/documents/Prayas_Adhyayan_Chakra_Teacher_Recruitment_Form.pdf"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 transition hover:text-white"
+                >
+                  <FileText size={15} className="shrink-0 text-[#f0d48e]" aria-hidden="true" />
+                  Teacher recruitment form (PDF)
+                </a>
+              </li>
             </ul>
             <div className="mt-4"><ConfidentialResolutionDialog /></div>
           </nav>

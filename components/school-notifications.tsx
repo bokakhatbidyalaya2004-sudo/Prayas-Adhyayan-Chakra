@@ -1,24 +1,19 @@
-import { Bell, CalendarDays, CircleAlert } from "lucide-react";
+import { ArrowUpRight, Bell, CircleAlert } from "lucide-react";
+import { safeHttpUrl } from "@/lib/news";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 type SchoolNotification = {
   id: string;
   title: string;
-  body: string;
-  created_at: string;
+  link_url: string | null;
 };
-
-const dateFormatter = new Intl.DateTimeFormat("en-IN", {
-  dateStyle: "medium",
-  timeZone: "Asia/Kolkata",
-});
 
 export async function SchoolNotifications({ schoolId }: { schoolId: string }) {
   const supabase = await createSupabaseServerClient();
   const { data, error } = supabase
     ? await supabase
       .from("school_notifications")
-      .select("id, title, body, created_at")
+      .select("id, title, link_url")
       .eq("school_id", schoolId)
       .eq("audience", "all")
       .eq("published", true)
@@ -40,9 +35,6 @@ export async function SchoolNotifications({ schoolId }: { schoolId: string }) {
           School updates
         </p>
         <h2 id="school-notifications" className="mt-2 text-2xl font-bold text-ink sm:text-3xl">Notifications</h2>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-ink/65">
-          Published school-wide notices for students, families, and the community.
-        </p>
       </div>
 
       {error || !supabase ? (
@@ -51,20 +43,32 @@ export async function SchoolNotifications({ schoolId }: { schoolId: string }) {
           <p>Notifications are temporarily unavailable. Please check back later.</p>
         </div>
       ) : notices.length ? (
-        <div className="mt-5 grid gap-4 lg:grid-cols-2">
-          {notices.map((notice) => (
-            <article key={notice.id} className="rounded-3xl border border-ink/10 bg-white p-5 shadow-card sm:p-6">
-              <div className="flex items-start justify-between gap-4">
+        <div
+          role="region"
+          aria-label="Scrollable school notifications"
+          tabIndex={0}
+          className="mt-5 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-smooth pb-2 focus-visible:rounded-xl lg:grid lg:grid-cols-2 lg:overflow-visible lg:pb-0"
+        >
+          {notices.map((notice) => {
+            const link = safeHttpUrl(notice.link_url);
+            return (
+              <article key={notice.id} className="w-full shrink-0 snap-start rounded-3xl border border-ink/10 bg-white p-5 shadow-card sm:p-6 lg:w-auto lg:shrink">
                 <h3 className="text-lg font-bold text-ink">{notice.title}</h3>
-                <Bell className="mt-1 shrink-0 text-leaf" size={18} aria-hidden="true" />
-              </div>
-              <p className="mt-3 whitespace-pre-line text-sm leading-6 text-ink/70">{notice.body}</p>
-              <p className="mt-5 flex items-center gap-2 text-xs font-medium text-ink/50">
-                <CalendarDays size={14} aria-hidden="true" />
-                <time dateTime={notice.created_at}>{dateFormatter.format(new Date(notice.created_at))}</time>
-              </p>
-            </article>
-          ))}
+                {link ? (
+                  <a
+                    href={link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-4 inline-flex items-center gap-1.5 text-sm font-bold text-leaf hover:underline"
+                  >
+                    Open link <ArrowUpRight size={16} aria-hidden="true" />
+                  </a>
+                ) : (
+                  <p className="mt-3 text-xs text-ink/50">Link not available.</p>
+                )}
+              </article>
+            );
+          })}
         </div>
       ) : (
         <div role="status" className="mt-5 rounded-2xl border border-dashed border-ink/20 bg-white/70 p-5 text-sm text-ink/60">
