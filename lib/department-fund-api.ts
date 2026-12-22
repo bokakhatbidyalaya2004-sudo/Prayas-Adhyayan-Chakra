@@ -29,9 +29,9 @@ export function isDepartmentUuid(value: string): boolean {
 }
 
 export function departmentRpcErrorStatus(message: string): number {
-  if (/only an active superadmin|active department administrator/i.test(message)) return 403;
+  if (/only an active superadmin|active department administrator|ordered department|requested department/i.test(message)) return 403;
   if (/not found/i.test(message)) return 404;
-  if (/enter a positive|choose approved|choose an active|cannot be negative/i.test(message)) return 400;
+  if (/enter a positive|choose approved|choose an active|choose another active department|choose a source department|cannot be negative/i.test(message)) return 400;
   if (/exceeds|inactive|pending|already|different destination|must be active/i.test(message)) return 409;
   if (/duplicate key|unique constraint/i.test(message)) return 409;
   return 500;

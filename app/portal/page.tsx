@@ -21,7 +21,7 @@ export default async function PortalPage({
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
-    .select("id, role, school_id, wing_id, department_id, student_id, staff_id, must_change_password, active")
+    .select("id, role, school_id, wing_id, student_id, staff_id, must_change_password, active")
     .eq("id", userData.user.id)
     .maybeSingle();
   if (profileError) throw profileError;
@@ -31,7 +31,13 @@ export default async function PortalPage({
     redirect("/login");
   }
   if (profile.role === "department_admin") {
-    if (!profile.department_id) redirect("/login?pending=1");
+    const { data: departmentProfile, error: departmentProfileError } = await supabase
+      .from("profiles")
+      .select("department_id")
+      .eq("id", userData.user.id)
+      .maybeSingle();
+    if (departmentProfileError) throw departmentProfileError;
+    if (!departmentProfile?.department_id) redirect("/login?pending=1");
     return <DepartmentFundDashboard />;
   }
 

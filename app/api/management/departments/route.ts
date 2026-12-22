@@ -23,6 +23,16 @@ type DepartmentRecord = {
   created_at: string;
 };
 
+function departmentMigrationResponse(error: { code?: string; message?: string }): NextResponse | null {
+  const missingSchema = ["PGRST202", "PGRST204", "PGRST205", "42P01", "42703", "42883"]
+    .includes(error.code ?? "")
+    || /schema cache|does not exist/i.test(error.message ?? "");
+  if (!missingSchema) return null;
+  return NextResponse.json({
+    error: "Department Fund Management is not set up in Supabase. Run supabase/department_fund_management_migration.sql after supabase/portal_migration.sql, then run supabase/department_fund_workflow_migration.sql and retry.",
+  }, { status: 503 });
+}
+
 function generatedDepartmentCode(name: string): string {
   const prefix = name.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 7) || "DEPT";
   return `${prefix}-${randomBytes(2).toString("hex").toUpperCase()}`;
@@ -31,7 +41,7 @@ function generatedDepartmentCode(name: string): string {
 function departmentCode(value: unknown, name: string): string | null {
   if (typeof value !== "string" || !value.trim()) return generatedDepartmentCode(name);
   const code = value.trim().toUpperCase();
-  return /^[A-Z0-9][A-Z0-9-]{1,14}$/.test(code) ? code : null;
+  return /^[A-Z0-9][A-Z0-9-]{0,14}$/.test(code) ? code : null;
 }
 
 async function requestBody(request: NextRequest): Promise<Record<string, unknown> | null> {
@@ -66,10 +76,13 @@ export async function GET(request: NextRequest) {
       .select("id, name, code, description, administrator_name, login_username, opening_balance, fund_source, active, created_at")
       .eq("id", departmentId)
       .maybeSingle();
-    if (departmentError) return NextResponse.json({ error: departmentError.message }, { status: 500 });
+    if (departmentError) {
+      return departmentMigrationResponse(departmentError)
+        ?? NextResponse.json({ error: departmentError.message }, { status: 500 });
+    }
     if (!department) return NextResponse.json({ error: "Department was not found." }, { status: 404 });
 
-    const [ledger, requests, transfers, departmentNames] = await Promise.all([
+    const [ledger, requests, transfers, expenseRequests, departmentNames] = await Promise.all([
       fetchAllDepartmentRows((from, to) => service
         .from("department_ledger_entries")
         .select("id, entry_type, amount, description, category, payment_method, expense_date, fund_source, reference_type, reference_id, created_at")
@@ -91,25 +104,42 @@ export async function GET(request: NextRequest) {
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
         .range(from, to)),
+      fetchAllDepartmentRows((from, to) => service
+        .from("department_expense_requests")
+        .select("id, department_id, description, category, amount, payment_method, expense_date, status, review_note, created_at, reviewed_at")
+        .eq("department_id", departmentId)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to)),
       service.from("departments").select("id, name"),
     ]);
 
-    const failed = [ledger, requests, transfers].find((result) => result.error);
-    if (failed?.error) return NextResponse.json({ error: failed.error.message }, { status: 500 });
-    if (departmentNames.error) return NextResponse.json({ error: departmentNames.error.message }, { status: 500 });
+    const failed = [ledger, requests, transfers, expenseRequests].find((result) => result.error);
+    if (failed?.error) {
+      return departmentMigrationResponse(failed.error)
+        ?? NextResponse.json({ error: failed.error.message }, { status: 500 });
+    }
+    if (departmentNames.error) {
+      return departmentMigrationResponse(departmentNames.error)
+        ?? NextResponse.json({ error: departmentNames.error.message }, { status: 500 });
+    }
     const { data: peers, error: peersError } = await service
       .from("departments")
       .select("id, name")
       .eq("active", true)
       .neq("id", departmentId)
       .order("name");
-    if (peersError) return NextResponse.json({ error: peersError.message }, { status: 500 });
+    if (peersError) {
+      return departmentMigrationResponse(peersError)
+        ?? NextResponse.json({ error: peersError.message }, { status: 500 });
+    }
     const namesById = new Map((departmentNames.data ?? []).map((item) => [item.id, item.name]));
 
     return NextResponse.json({
       department,
       ledger: ledger.data ?? [],
       requests: requests.data ?? [],
+      expenseRequests: expenseRequests.data ?? [],
       transfers: (transfers.data ?? []).map((transfer) => ({
         ...transfer,
         from_department_name: namesById.get(transfer.from_department_id) ?? "Department",
@@ -125,10 +155,16 @@ export async function GET(request: NextRequest) {
       .order("name"),
     service.rpc("get_department_fund_balances", { p_actor_id: actor.id }),
   ]);
-  if (departmentsError) return NextResponse.json({ error: departmentsError.message }, { status: 500 });
-  if (balancesError) return NextResponse.json({ error: balancesError.message }, { status: 500 });
+  if (departmentsError) {
+    return departmentMigrationResponse(departmentsError)
+      ?? NextResponse.json({ error: departmentsError.message }, { status: 500 });
+  }
+  if (balancesError) {
+    return departmentMigrationResponse(balancesError)
+      ?? NextResponse.json({ error: balancesError.message }, { status: 500 });
+  }
 
-  const [pendingRequests, pendingTransfers] = await Promise.all([
+  const [pendingRequests, pendingTransfers, pendingExpenses] = await Promise.all([
     fetchAllDepartmentRows((from, to) => service.from("department_fund_requests")
       .select("id, department_id, amount, purpose, created_at")
       .eq("status", "pending")
@@ -141,9 +177,25 @@ export async function GET(request: NextRequest) {
       .order("created_at")
       .order("id")
       .range(from, to)),
+    fetchAllDepartmentRows((from, to) => service.from("department_expense_requests")
+      .select("id, department_id, description, category, amount, payment_method, expense_date, created_at")
+      .eq("status", "pending")
+      .order("created_at")
+      .order("id")
+      .range(from, to)),
   ]);
-  if (pendingRequests.error) return NextResponse.json({ error: pendingRequests.error.message }, { status: 500 });
-  if (pendingTransfers.error) return NextResponse.json({ error: pendingTransfers.error.message }, { status: 500 });
+  if (pendingRequests.error) {
+    return departmentMigrationResponse(pendingRequests.error)
+      ?? NextResponse.json({ error: pendingRequests.error.message }, { status: 500 });
+  }
+  if (pendingTransfers.error) {
+    return departmentMigrationResponse(pendingTransfers.error)
+      ?? NextResponse.json({ error: pendingTransfers.error.message }, { status: 500 });
+  }
+  if (pendingExpenses.error) {
+    return departmentMigrationResponse(pendingExpenses.error)
+      ?? NextResponse.json({ error: pendingExpenses.error.message }, { status: 500 });
+  }
 
   const balanceByDepartment = new Map(
     ((balances ?? []) as Array<{ department_id: string; available_balance: number | string }>)
@@ -166,6 +218,10 @@ export async function GET(request: NextRequest) {
       ...item,
       from_department_name: departmentNames.get(item.from_department_id) ?? "Department",
       to_department_name: departmentNames.get(item.to_department_id) ?? "Department",
+    })),
+    pendingExpenses: (pendingExpenses.data ?? []).map((item) => ({
+      ...item,
+      department_name: departmentNames.get(item.department_id) ?? "Department",
     })),
   });
 }
@@ -231,6 +287,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         error: `${createError?.message ?? "Department account could not be saved."} Account cleanup failed; contact support.`,
       }, { status: 500 });
+    }
+    if (createError) {
+      const migrationResponse = departmentMigrationResponse(createError);
+      if (migrationResponse) return migrationResponse;
     }
     return NextResponse.json(
       { error: createError?.message ?? "Department account could not be saved." },
@@ -321,24 +381,40 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ message: "Funds allocated and recorded in the ledger." });
   }
 
-  if (body.action === "review_fund_request" || body.action === "review_transfer") {
+  if (body.action === "review_fund_request" || body.action === "review_transfer"
+      || body.action === "review_expense_request") {
     const requestId = typeof body.requestId === "string" ? body.requestId : "";
     const transferId = typeof body.transferId === "string" ? body.transferId : "";
+    const expenseRequestId = typeof body.expenseRequestId === "string" ? body.expenseRequestId : "";
     const decision = body.decision === "approved" || body.decision === "rejected" ? body.decision : "";
     const reviewNote = typeof body.reviewNote === "string" ? body.reviewNote.trim() : "";
     if ((body.action === "review_fund_request" && !isDepartmentUuid(requestId))
         || (body.action === "review_transfer" && !isDepartmentUuid(transferId))
+        || (body.action === "review_expense_request" && !isDepartmentUuid(expenseRequestId))
         || !decision || reviewNote.length > 500) {
       return NextResponse.json({ error: "Choose a valid pending request or transfer and a review decision." }, { status: 400 });
+    }
+    const sourceDepartmentId = typeof body.sourceDepartmentId === "string" ? body.sourceDepartmentId : "";
+    if (body.action === "review_fund_request" && decision === "approved"
+        && !isDepartmentUuid(sourceDepartmentId)) {
+      return NextResponse.json({ error: "Choose a source department for the fund order." }, { status: 400 });
     }
     const { error } = body.action === "review_fund_request"
       ? await service.rpc("review_department_fund_request", {
         p_actor_id: actor.id,
         p_request_id: requestId,
         p_decision: decision,
+        p_source_department_id: sourceDepartmentId || null,
         p_review_note: reviewNote || null,
       })
-      : await service.rpc("review_department_transfer", {
+      : body.action === "review_expense_request"
+        ? await service.rpc("review_department_expense_request", {
+          p_actor_id: actor.id,
+          p_request_id: expenseRequestId,
+          p_decision: decision,
+          p_review_note: reviewNote || null,
+        })
+        : await service.rpc("review_department_transfer", {
         p_actor_id: actor.id,
         p_transfer_id: transferId,
         p_decision: decision,
@@ -347,8 +423,10 @@ export async function PATCH(request: NextRequest) {
     if (error) return NextResponse.json({ error: error.message }, { status: departmentRpcErrorStatus(error.message) });
     return NextResponse.json({
       message: body.action === "review_fund_request"
-        ? `Fund request ${decision}.`
-        : `Department transfer ${decision}.`,
+        ? decision === "approved" ? "Fund request approved and ordered from the selected department." : "Fund request rejected."
+        : body.action === "review_expense_request"
+          ? `Department expense ${decision}.`
+          : `Department transfer ${decision}.`,
     });
   }
 

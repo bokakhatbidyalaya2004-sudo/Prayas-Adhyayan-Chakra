@@ -8,7 +8,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { normalizeCustomerPhone } from "@/lib/customer-auth";
 import { departmentAuthEmail, normalizeDepartmentUsername } from "@/lib/department-auth";
 
-type LoginMode = "student" | "customer" | "staff" | "department";
+type LoginMode = "student" | "customer" | "teacher" | "admin" | "department";
 
 const AMAR_PATHER_ACCOUNT = "/portal?store=amar-pather";
 const PRAYAS_BOOK_RALLY_ACCOUNT = "/portal?store=prayas-book-rally";
@@ -171,21 +171,31 @@ export default function LoginPage() {
       setBusy(false);
       return;
     }
-    if (mode === "staff" && ["student", "customer"].includes(profile.role)) {
+    if (mode === "teacher" && profile.role !== "teacher") {
       await supabase.auth.signOut();
       setMessage(profile.role === "customer"
-        ? "Use the customer sign-in option for this account."
-        : "Use the student sign-in option for this account.");
+        ? "Use the Customer sign-in option for this account."
+        : profile.role === "student"
+          ? "Use the Student sign-in option for this account."
+          : profile.role === "department_admin"
+            ? "Use the Department sign-in option for this account."
+            : "Use the Admin sign-in option for this account.");
       setBusy(false);
       return;
     }
-    if (mode === "staff" && profile.role === "department_admin") {
+    if (mode === "admin" && !["superadmin", "school_admin", "wing_admin", "commerce_admin"].includes(profile.role)) {
       await supabase.auth.signOut();
-      setMessage("Use the Department sign-in option for this account.");
+      setMessage(profile.role === "customer"
+        ? "Use the Customer sign-in option for this account."
+        : profile.role === "student"
+          ? "Use the Student sign-in option for this account."
+          : profile.role === "department_admin"
+            ? "Use the Department sign-in option for this account."
+            : "Use the Teacher sign-in option for this account.");
       setBusy(false);
       return;
     }
-    router.replace(mode === "staff" && profile.must_change_password
+    router.replace((mode === "teacher" || mode === "admin") && profile.must_change_password
       ? "/portal/change-password"
       : mode === "customer" ? customerDestination() : "/portal");
   }
@@ -210,29 +220,26 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <div className="mt-7 grid grid-cols-4 rounded-full bg-[#fff5f6] p-1">
-            {([
-              ["student", "Student"],
-              ["customer", "Customer"],
-              ["staff", "Teacher / Admin"],
-              ["department", "Department"],
-            ] as const).map(([value, label]) => (
-              <button
-                type="button"
-                key={value}
-                onClick={() => {
-                  setMode(value);
-                  setMessage("");
-                }}
-                aria-pressed={mode === value}
-                className={`rounded-full px-2 py-3 text-xs font-bold sm:text-sm ${
-                  mode === value ? "bg-leaf text-white" : "text-ink/65"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <label className="mt-7 block text-sm font-semibold text-ink">
+            User type
+            <select
+              value={mode}
+              onChange={(event) => {
+                setMode(event.target.value as LoginMode);
+                setIdentifier("");
+                setPassword("");
+                setDob("");
+                setMessage("");
+              }}
+              className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-4 py-3 outline-none focus:border-leaf"
+            >
+              <option value="customer">Customer</option>
+              <option value="student">Student</option>
+              <option value="teacher">Teacher</option>
+              <option value="department">Department</option>
+              <option value="admin">Admin</option>
+            </select>
+          </label>
 
           <form onSubmit={submit} className="mt-6 space-y-4">
             <label className="block text-sm font-semibold text-ink">

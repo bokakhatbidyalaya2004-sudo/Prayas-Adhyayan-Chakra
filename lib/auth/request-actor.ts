@@ -38,7 +38,7 @@ export async function getRequestActor(request: NextRequest): Promise<
 
   const { data: profile, error: profileError } = await authClient
     .from("profiles")
-    .select("id, role, school_id, wing_id, department_id, active")
+    .select("id, role, school_id, wing_id, active")
     .eq("id", userData.user.id)
     .maybeSingle();
   if (profileError) {
@@ -47,5 +47,30 @@ export async function getRequestActor(request: NextRequest): Promise<
   if (!profile || !profile.active) {
     return { actor: null, error: "This account is not active.", status: 403 };
   }
-  return { actor: profile as RequestActor, error: null, status: 200 };
+
+  let departmentId: string | null = null;
+  if (profile.role === "department_admin") {
+    const { data: departmentProfile, error: departmentProfileError } = await authClient
+      .from("profiles")
+      .select("department_id")
+      .eq("id", userData.user.id)
+      .maybeSingle();
+    if (departmentProfileError) {
+      return { actor: null, error: "Could not verify your department account.", status: 500 };
+    }
+    departmentId = departmentProfile?.department_id ?? null;
+  }
+
+  return {
+    actor: {
+      id: profile.id,
+      role: profile.role,
+      school_id: profile.school_id,
+      wing_id: profile.wing_id,
+      department_id: departmentId,
+      active: profile.active,
+    },
+    error: null,
+    status: 200,
+  };
 }

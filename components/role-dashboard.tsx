@@ -3790,24 +3790,24 @@ export function RoleDashboard({
                   </button>
                 </div>
               </div>
-              <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#f1dfe2] pb-5">
-                <div>
-                  {!isSuperadminWingsView && <p className="text-xs font-bold uppercase tracking-[.18em] text-[#DC2626]">{isSuperadminAmarPatherView ? "Store administration" : "Organization management"}</p>}
-                  <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-                    {{ overview: "Dashboards", students: "Students", admissions: "Transactions", schools: "School operations", admins: "Admins", "fee-setup": "Fee setup", "department-funds": "Department Fund Management", wings: "Wings", "e-commerce": "E-commerce", "amar-pather": "Amar Pather Admin", news: "News" }[superadminSection]}
-                  </h1>
-                  {!isSuperadminWingsView && <p className="mt-2 text-sm text-[#6b7280]">
-                    {isSuperadminDepartmentFundsView
-                      ? "Create department accounts, approve fund requests and transfers, and review financial activity."
-                      : isSuperadminAmarPatherView
-                      ? "Manage Amar Pather products, orders, payments, and store settings."
-                      : <>{selectedSchoolId ? schoolsById.get(selectedSchoolId) ?? "Selected school" : "All schools"}{" · "}wing and commerce activity remains separately scoped</>}
-                  </p>}
+              {!isSuperadminDepartmentFundsView && (
+                <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#f1dfe2] pb-5">
+                  <div>
+                    {!isSuperadminWingsView && <p className="text-xs font-bold uppercase tracking-[.18em] text-[#DC2626]">{isSuperadminAmarPatherView ? "Store administration" : "Organization management"}</p>}
+                    <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
+                      {{ overview: "Dashboards", students: "Students", admissions: "Transactions", schools: "School operations", admins: "Admins", "fee-setup": "Fee setup", "department-funds": "Department Fund Management", wings: "Wings", "e-commerce": "E-commerce", "amar-pather": "Amar Pather Admin", news: "News" }[superadminSection]}
+                    </h1>
+                    {!isSuperadminWingsView && <p className="mt-2 text-sm text-[#6b7280]">
+                      {isSuperadminAmarPatherView
+                        ? "Manage Amar Pather products, orders, payments, and store settings."
+                        : <>{selectedSchoolId ? schoolsById.get(selectedSchoolId) ?? "Selected school" : "All schools"}{" · "}wing and commerce activity remains separately scoped</>}
+                    </p>}
+                  </div>
+                  {!isSuperadminWingsView && <div className="flex items-center gap-2 rounded-full border border-red-100 bg-white px-3.5 py-2 text-xs font-semibold text-[#DC2626] shadow-sm">
+                    <span className="h-2 w-2 rounded-full bg-emerald-500" /> Secure administrator session
+                  </div>}
                 </div>
-                {!isSuperadminWingsView && <div className="flex items-center gap-2 rounded-full border border-red-100 bg-white px-3.5 py-2 text-xs font-semibold text-[#DC2626] shadow-sm">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" /> Secure administrator session
-                </div>}
-              </div>
+              )}
               </>
             )}
         {!(isSuperadminAmarPatherView) && (!isSuperadminWingsView || messageIsError) && <ActionMessage error={messageIsError}>{message}</ActionMessage>}

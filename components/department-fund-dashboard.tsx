@@ -51,6 +51,19 @@ type FundRequest = {
   reviewed_at: string | null;
 };
 
+type ExpenseRequest = {
+  id: string;
+  description: string;
+  category: string;
+  amount: number | string;
+  payment_method: string;
+  expense_date: string;
+  status: string;
+  review_note: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+};
+
 type Transfer = {
   id: string;
   from_department_id: string;
@@ -69,6 +82,7 @@ type DepartmentDashboardData = {
   department: Department;
   ledger: LedgerEntry[];
   requests: FundRequest[];
+  expenseRequests: ExpenseRequest[];
   transfers: Transfer[];
   peers: Array<{ id: string; name: string }>;
   availableBalance: number;
@@ -102,7 +116,20 @@ function transactionLabel(type: string): string {
 }
 
 function statusStyle(status: string): string {
-  if (status === "approved") return "bg-emerald-50 text-emerald-700";
+  if (status === "approved" || status === "completed") return "bg-emerald-50 text-emerald-700";
+  if (status === "rejected") return "bg-red-50 text-red-700";
+  return "bg-amber-50 text-amber-700";
+}
+
+function transferStatusLabel(status: string): string {
+  if (status === "approved") return "Awaiting send";
+  if (status === "sent") return "Sent · awaiting receipt";
+  if (status === "completed") return "Completed";
+  return status;
+}
+
+function transferStatusStyle(status: string): string {
+  if (status === "completed") return "bg-emerald-50 text-emerald-700";
   if (status === "rejected") return "bg-red-50 text-red-700";
   return "bg-amber-50 text-amber-700";
 }
@@ -179,6 +206,24 @@ export function DepartmentFundDashboard() {
     }
   }
 
+  async function updateTransfer(action: "send_transfer" | "receive_transfer", transferId: string) {
+    setBusy(true);
+    setErrorMessage("");
+    setSuccessMessage("");
+    try {
+      const result = await departmentFundRequest<{ message?: string }>("/api/department-funds", "POST", {
+        action,
+        transferId,
+      });
+      setSuccessMessage(result.message ?? "Transfer status updated.");
+      await refresh();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "The transfer could not be updated.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function signOut() {
     const supabase = createSupabaseBrowserClient();
     if (!supabase) {
@@ -224,13 +269,13 @@ export function DepartmentFundDashboard() {
               <Stat label="Expenses recorded" value={money(totals.expenses)} icon={ClipboardList} />
             </section>
 
-            <section className="grid gap-5 xl:grid-cols-3" aria-label="Department fund actions">
+            <section className="grid gap-5 xl:grid-cols-2" aria-label="Department fund actions">
               <form onSubmit={(event) => void submitAction(event, "request_fund", (values) => ({
                 amount: values.get("amount"),
                 purpose: values.get("purpose"),
               }))} className="rounded-3xl border border-ink/10 bg-white p-5 shadow-card">
                 <h2 className="flex items-center gap-2 text-lg font-bold text-ink"><Banknote size={19} className="text-leaf" aria-hidden="true" />Request funds</h2>
-                <p className="mt-1 text-xs leading-5 text-ink/55">Requests are sent to the Super Admin. Approved funds are added to your ledger.</p>
+                <p className="mt-1 text-xs leading-5 text-ink/55">The Super Admin may approve or decline. If approved, another department is ordered to send the funds; confirm receipt to complete the transfer.</p>
                 <label className="mt-4 block text-sm font-semibold text-ink">Amount (₹)<input name="amount" required type="number" min="0.01" step="0.01" disabled={busy || !data.department.active} className="mt-2 w-full rounded-xl border border-ink/15 px-3 py-2.5 outline-none focus:border-leaf disabled:bg-ink/[.04]" /></label>
                 <label className="mt-3 block text-sm font-semibold text-ink">Purpose<textarea name="purpose" required maxLength={500} rows={3} disabled={busy || !data.department.active} className="mt-2 w-full rounded-xl border border-ink/15 px-3 py-2.5 outline-none focus:border-leaf disabled:bg-ink/[.04]" /></label>
                 <button type="submit" disabled={busy || !data.department.active} className="mt-4 w-full rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{busy ? "Submitting…" : "Submit fund request"}</button>
@@ -244,7 +289,7 @@ export function DepartmentFundDashboard() {
                 expenseDate: values.get("expense_date"),
               }))} className="rounded-3xl border border-ink/10 bg-white p-5 shadow-card">
                 <h2 className="flex items-center gap-2 text-lg font-bold text-ink"><ClipboardList size={19} className="text-leaf" aria-hidden="true" />Record expense</h2>
-                <p className="mt-1 text-xs leading-5 text-ink/55">Expenses debit the available balance immediately and remain in the ledger.</p>
+                <p className="mt-1 text-xs leading-5 text-ink/55">Every expense is sent to the Super Admin for approval before it is recorded or deducted from your balance.</p>
                 <label className="mt-4 block text-sm font-semibold text-ink">Description<input name="description" required maxLength={500} disabled={busy || !data.department.active} className="mt-2 w-full rounded-xl border border-ink/15 px-3 py-2.5 outline-none focus:border-leaf disabled:bg-ink/[.04]" /></label>
                 <div className="mt-3 grid grid-cols-2 gap-3">
                   <label className="block text-sm font-semibold text-ink">Category<input name="category" required maxLength={120} disabled={busy || !data.department.active} className="mt-2 w-full rounded-xl border border-ink/15 px-3 py-2.5 outline-none focus:border-leaf disabled:bg-ink/[.04]" /></label>
@@ -252,24 +297,12 @@ export function DepartmentFundDashboard() {
                   <label className="block text-sm font-semibold text-ink">Method<select name="payment_method" defaultValue="cash" disabled={busy || !data.department.active} className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 disabled:bg-ink/[.04]"><option value="cash">Cash</option><option value="bank">Bank</option><option value="upi">UPI</option><option value="card">Card</option></select></label>
                   <label className="block text-sm font-semibold text-ink">Date<input name="expense_date" required type="date" defaultValue={new Date().toISOString().slice(0, 10)} disabled={busy || !data.department.active} className="mt-2 w-full rounded-xl border border-ink/15 px-3 py-2.5 disabled:bg-ink/[.04]" /></label>
                 </div>
-                <button type="submit" disabled={busy || !data.department.active} className="mt-4 w-full rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Record expense"}</button>
+                <button type="submit" disabled={busy || !data.department.active} className="mt-4 w-full rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{busy ? "Submitting…" : "Submit for approval"}</button>
               </form>
 
-              <form onSubmit={(event) => void submitAction(event, "request_transfer", (values) => ({
-                toDepartmentId: values.get("to_department_id"),
-                amount: values.get("amount"),
-                purpose: values.get("purpose"),
-              }))} className="rounded-3xl border border-ink/10 bg-white p-5 shadow-card">
-                <h2 className="flex items-center gap-2 text-lg font-bold text-ink"><ArrowLeftRight size={19} className="text-leaf" aria-hidden="true" />Request outgoing transfer</h2>
-                <p className="mt-1 text-xs leading-5 text-ink/55">Transfers to another department require Super Admin authorization and available funds.</p>
-                <label className="mt-4 block text-sm font-semibold text-ink">Destination department<select name="to_department_id" required defaultValue="" disabled={busy || !data.department.active || !data.peers.length} className="mt-2 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 disabled:bg-ink/[.04]"><option value="" disabled>{data.peers.length ? "Select department" : "No active destination departments"}</option>{data.peers.map((peer) => <option key={peer.id} value={peer.id}>{peer.name}</option>)}</select></label>
-                <label className="mt-3 block text-sm font-semibold text-ink">Amount (₹)<input name="amount" required type="number" min="0.01" step="0.01" disabled={busy || !data.department.active || !data.peers.length} className="mt-2 w-full rounded-xl border border-ink/15 px-3 py-2.5 outline-none focus:border-leaf disabled:bg-ink/[.04]" /></label>
-                <label className="mt-3 block text-sm font-semibold text-ink">Purpose<textarea name="purpose" required maxLength={500} rows={2} disabled={busy || !data.department.active || !data.peers.length} className="mt-2 w-full rounded-xl border border-ink/15 px-3 py-2.5 outline-none focus:border-leaf disabled:bg-ink/[.04]" /></label>
-                <button type="submit" disabled={busy || !data.department.active || !data.peers.length} className="mt-4 w-full rounded-full bg-leaf px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{busy ? "Submitting…" : "Submit transfer request"}</button>
-              </form>
             </section>
 
-            <section className="grid gap-5 xl:grid-cols-2" aria-label="Department requests and transfers">
+            <section className="grid gap-5 xl:grid-cols-3" aria-label="Department requests and transfers">
               <div className="rounded-3xl border border-ink/10 bg-white p-5 shadow-card sm:p-6">
                 <h2 className="flex items-center gap-2 text-lg font-bold text-ink"><Banknote size={18} className="text-leaf" aria-hidden="true" />Fund request history</h2>
                 {data.requests.length ? <div className="mt-4 space-y-3">{data.requests.map((item) => (
@@ -293,12 +326,40 @@ export function DepartmentFundDashboard() {
                           <p className="font-bold text-ink">{outgoing ? <ArrowUpRight size={14} className="mr-1 inline text-red-700" aria-hidden="true" /> : <ArrowDownLeft size={14} className="mr-1 inline text-emerald-700" aria-hidden="true" />}{money(item.amount)}</p>
                           <p className="mt-1 text-sm text-ink/70">{outgoing ? `To ${item.to_department_name}` : `From ${item.from_department_name}`} · {item.purpose}</p>
                         </div>
-                        <span className={`rounded-full px-2.5 py-1 text-xs font-bold capitalize ${statusStyle(item.status)}`}>{item.status}</span>
+                        <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${transferStatusStyle(item.status)}`}>{transferStatusLabel(item.status)}</span>
                       </div>
                       <p className="mt-2 text-xs text-ink/50">{dateLabel(item.created_at)}{item.review_note ? ` · ${item.review_note}` : ""}</p>
+                      {(item.status === "approved" || item.status === "sent") && (
+                        <p className="mt-2 text-xs text-ink/55">Available balances update only after the requesting department confirms receipt.</p>
+                      )}
+                      {outgoing && item.status === "approved" && (
+                        <button type="button" disabled={busy || !data.department.active} onClick={() => void updateTransfer("send_transfer", item.id)} className="mt-3 rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+                          {busy ? "Sending…" : "Send funds"}
+                        </button>
+                      )}
+                      {!outgoing && item.status === "sent" && (
+                        <button type="button" disabled={busy || !data.department.active} onClick={() => void updateTransfer("receive_transfer", item.id)} className="mt-3 rounded-full bg-leaf px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+                          {busy ? "Confirming…" : "Confirm received"}
+                        </button>
+                      )}
                     </article>
                   );
                 })}</div> : <p className="mt-4 text-sm text-ink/55">No transfers.</p>}
+              </div>
+              <div className="rounded-3xl border border-ink/10 bg-white p-5 shadow-card sm:p-6">
+                <h2 className="flex items-center gap-2 text-lg font-bold text-ink"><ClipboardList size={18} className="text-leaf" aria-hidden="true" />Expense requests</h2>
+                {data.expenseRequests.length ? <div className="mt-4 space-y-3">{data.expenseRequests.map((item) => (
+                  <article key={item.id} className="rounded-xl bg-cream/60 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-ink">{money(item.amount)} · {item.category}</p>
+                        <p className="mt-1 text-sm text-ink/70">{item.description}</p>
+                      </div>
+                      <span className={`rounded-full px-2.5 py-1 text-xs font-bold capitalize ${statusStyle(item.status)}`}>{item.status}</span>
+                    </div>
+                    <p className="mt-2 text-xs text-ink/50">{dateLabel(item.expense_date)} · {item.payment_method.toUpperCase()}{item.review_note ? ` · ${item.review_note}` : ""}</p>
+                  </article>
+                ))}</div> : <p className="mt-4 text-sm text-ink/55">No expense requests.</p>}
               </div>
             </section>
 
